@@ -230,6 +230,33 @@ tasks:
 	}
 }
 
+// Conditions of tasks are evaluated outside the tasks: a panic there ended the server.
+func TestConditionWithOperatorsInText(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.start(`
+name: page
+tasks:
+  - {id: page, type: script, config: {script: "echo '<b>hi</b>'"}}
+  - {id: tell, type: script, depends_on: [page], condition: 'tasks.page.stdout contains "<b>"', config: {script: "true"}}
+  - {id: not, type: script, depends_on: [page], condition: 'tasks.page.stdout contains "<i>"', config: {script: "true"}}
+`, nil)
+	run, tasks := e.result(id)
+	if got := statuses(tasks, "page", "tell", "not"); got != "success success skipped" || run.Status != store.StatusSuccess {
+		t.Errorf("%s\n%s", got, e.logs(id))
+	}
+
+	// Definitions that were stored before such expressions were refused.
+	def := run.Definition
+	def.Tasks[1].Condition = "params.x == '"
+	again, err := e.r.Start(def, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, tasks := e.result(again.ID); tasks["tell"].Status != store.StatusFailed || !strings.Contains(tasks["tell"].Error, "not closed") {
+		t.Errorf("stored condition: %+v", tasks["tell"])
+	}
+}
+
 func TestRetry(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -344,7 +371,11 @@ func TestPrepareRejects(t *testing.T) {
 		"delay without duration":  `{id: a, type: delay}`,
 		"unknown branch":          `{id: a, type: condition, config: {expression: "true", on_true: nowhere}}`,
 		"dots in the ID":          `{id: a.b, type: delay, config: {duration: 1s}}`,
-		"unknown language":        `{id: a, type: parallel}`,
+		"unknown type":            `{id: a, type: parallel}`,
+		"open quote":              `{id: a, type: delay, config: {duration: 1s}, condition: "params.x == '"}`,
+		"and in a condition":      `{id: a, type: delay, config: {duration: 1s}, condition: params.x == 1 and params.y == 2}`,
+		"and in an expression":    `{id: a, type: condition, config: {expression: params.x == 1 and params.y == 2}}`,
+		"reference in condition":  `{id: a, type: delay, config: {duration: 1s}, condition: "${params.x} == 1"}`,
 	} {
 		def, err := definition.Parse([]byte("name: x\ntasks:\n  - "+task+"\n"), "yaml")
 		if err != nil {

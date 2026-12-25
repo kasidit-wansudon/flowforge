@@ -80,7 +80,9 @@ A script sees its own variables and `PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, not 
       on_false: small
 ```
 
-The branch that is not taken is skipped. An expression compares two values with `==`, `!=`, `>`, `<`, `>=`, `<=` or `contains`, asks `params.name isEmpty`, or is one value that counts as true or false. Fields are written without `${}`. There is no `and` or `or`; use two tasks.
+The branch that is not taken is skipped. An expression compares two values with `==`, `!=`, `>`, `<`, `>=`, `<=` or `contains`, asks `params.name isEmpty`, or is one value that counts as true or false. Fields are written without `${}`. There is no `and`, `or` or `not`; use two tasks, or `!=`. The same goes for `condition` of a task.
+
+Numbers are compared by value (`5` is `5.0`). Texts belong into quotes, and stay texts: `params.version == "1.10"` is false for `1.1`.
 
 Result: `result`, `branch`.
 

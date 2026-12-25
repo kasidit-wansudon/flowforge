@@ -292,7 +292,12 @@ func (e *execution) inputs() map[string]any {
 	return map[string]any{"params": e.scope.params, "run": e.scope.run, "tasks": tasks}
 }
 
-func (e *execution) met(ctx context.Context, expression string) (bool, error) {
+func (e *execution) met(ctx context.Context, expression string) (met bool, err error) {
+	defer func() { // nothing else stops a panic here, it would end the server
+		if p := recover(); p != nil {
+			err = fmt.Errorf("internal error: %v", p)
+		}
+	}()
 	res, err := condition.NewConditionHandler().EvaluateWithResult(ctx, condition.ConditionConfig{Expression: expression}, e.inputs())
 	if err != nil {
 		return false, err

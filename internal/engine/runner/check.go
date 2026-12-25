@@ -37,9 +37,25 @@ func Prepare(def *definition.WorkflowDefinition) error {
 		if t.Timeout.Duration < 0 {
 			return fmt.Errorf("task %s: timeout must not be negative", t.ID)
 		}
+		if err := checkCondition(t.Condition); err != nil {
+			return fmt.Errorf("task %s: %w", t.ID, err)
+		}
 		if err := checkConfig(t, graph); err != nil {
 			return fmt.Errorf("task %s: %w", t.ID, err)
 		}
+	}
+	return nil
+}
+
+func checkCondition(expression string) error {
+	if expression == "" {
+		return nil
+	}
+	if m := reference.FindString(expression); m != "" {
+		return fmt.Errorf("condition: write %s without ${}", m)
+	}
+	if err := condition.Check(expression); err != nil {
+		return fmt.Errorf("condition: %w", err)
 	}
 	return nil
 }
@@ -74,6 +90,10 @@ func checkConfig(t definition.TaskDefinition, graph *dag.DAG) error {
 		}
 		if cfg.Expression == "" {
 			return fmt.Errorf("config.expression is required")
+		}
+		// References are replaced before the expression is read; any word stands for them.
+		if err := condition.Check(reference.ReplaceAllString(cfg.Expression, "x")); err != nil {
+			return fmt.Errorf("config.expression: %w", err)
 		}
 		dependents, err := graph.GetDependents(t.ID)
 		if err != nil {

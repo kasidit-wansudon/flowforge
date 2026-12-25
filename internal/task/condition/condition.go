@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -73,85 +75,60 @@ func (h *ConditionHandler) EvaluateWithResult(_ context.Context, config Conditio
 }
 
 // evaluateExpression evaluates a simple expression against the provided inputs.
-// Supported operators: ==, !=, >, <, >=, <=, contains, isEmpty
 func evaluateExpression(expr string, inputs map[string]interface{}) (bool, error) {
-	expr = strings.TrimSpace(expr)
-
-	// Check for "isEmpty" operator: "fieldName isEmpty"
-	if strings.HasSuffix(expr, " isEmpty") || strings.HasSuffix(expr, ".isEmpty") {
-		fieldName := strings.TrimSuffix(strings.TrimSuffix(expr, " isEmpty"), ".isEmpty")
-		fieldName = strings.TrimSpace(fieldName)
-		return evalIsEmpty(fieldName, inputs), nil
+	e, err := parse(expr)
+	if err != nil {
+		return false, err
 	}
-
-	// Check for "!isEmpty" operator.
-	if strings.HasSuffix(expr, " !isEmpty") || strings.HasSuffix(expr, ".!isEmpty") {
-		fieldName := strings.TrimSuffix(strings.TrimSuffix(expr, " !isEmpty"), ".!isEmpty")
-		fieldName = strings.TrimSpace(fieldName)
-		return !evalIsEmpty(fieldName, inputs), nil
+	left := e.left.resolve(inputs)
+	switch e.op {
+	case "":
+		return isTruthy(left), nil
+	case "isEmpty":
+		return evalIsEmpty(e.left, left), nil
+	case "!isEmpty":
+		return !evalIsEmpty(e.left, left), nil
 	}
+	right := e.right.resolve(inputs)
 
-	// Parse binary operators in order of specificity.
-	operators := []struct {
-		op   string
-		eval func(left, right string, inputs map[string]interface{}) (bool, error)
-	}{
-		{"!=", evalNotEquals},
-		{">=", evalGreaterEquals},
-		{"<=", evalLessEquals},
-		{"==", evalEquals},
-		{">", evalGreaterThan},
-		{"<", evalLessThan},
-		{" contains ", evalContains},
+	switch e.op {
+	case "contains":
+		return strings.Contains(toString(left), toString(right)), nil
+	case "==", "!=":
+		return equal(e, left, right) == (e.op == "=="), nil
 	}
-
-	for _, op := range operators {
-		parts := strings.SplitN(expr, op.op, 2)
-		if len(parts) == 2 {
-			left := strings.TrimSpace(parts[0])
-			right := strings.TrimSpace(parts[1])
-			return op.eval(left, right, inputs)
-		}
+	c := compare(left, right)
+	switch e.op {
+	case ">":
+		return c > 0, nil
+	case "<":
+		return c < 0, nil
+	case ">=":
+		return c >= 0, nil
+	default: // <=
+		return c <= 0, nil
 	}
-
-	// If no operator found, treat as a truthy check on a variable.
-	val := resolveValue(expr, inputs)
-	return isTruthy(val), nil
 }
 
-// resolveValue resolves a value from the inputs or returns it as a literal.
-func resolveValue(token string, inputs map[string]interface{}) interface{} {
-	token = strings.TrimSpace(token)
-
-	// Check for string literals (quoted).
-	if (strings.HasPrefix(token, "\"") && strings.HasSuffix(token, "\"")) ||
-		(strings.HasPrefix(token, "'") && strings.HasSuffix(token, "'")) {
-		return token[1 : len(token)-1]
+// resolve returns the value of an operand: a literal, or a field of the inputs.
+func (o operand) resolve(inputs map[string]interface{}) interface{} {
+	if o.quoted {
+		return o.text
 	}
-
-	// Check for boolean literals.
-	if strings.ToLower(token) == "true" {
+	switch strings.ToLower(o.text) {
+	case "true":
 		return true
-	}
-	if strings.ToLower(token) == "false" {
+	case "false":
 		return false
-	}
-
-	// Check for nil/null.
-	if strings.ToLower(token) == "nil" || strings.ToLower(token) == "null" {
+	case "nil", "null":
 		return nil
 	}
-
-	// Check for numeric literals.
-	if i, err := strconv.ParseInt(token, 10, 64); err == nil {
-		return i
-	}
-	if f, err := strconv.ParseFloat(token, 64); err == nil {
-		return f
+	if _, ok := toNumber(o.text); ok {
+		return json.Number(o.text)
 	}
 
 	// Look up in inputs, supporting dot-notation.
-	return lookupNested(token, inputs)
+	return lookupNested(o.text, inputs)
 }
 
 // lookupNested resolves a dot-notation path in a nested map.
@@ -199,21 +176,20 @@ func toString(v interface{}) string {
 	}
 }
 
-// toFloat64 attempts to convert a value to float64 for numeric comparisons.
-func toFloat64(v interface{}) (float64, bool) {
-	switch val := v.(type) {
-	case float64:
-		return val, true
-	case int:
-		return float64(val), true
-	case int64:
-		return float64(val), true
-	case string:
-		f, err := strconv.ParseFloat(val, 64)
-		return f, err == nil
+// toNumber returns the exact number that a value stands for. Long IDs differ only in
+// digits that a float64 does not have.
+func toNumber(v interface{}) (*big.Float, bool) {
+	text := toString(v)
+	switch v.(type) {
+	case string, json.Number, int, int64, float64:
 	default:
-		return 0, false
+		return nil, false
 	}
+	if f, err := strconv.ParseFloat(text, 64); err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+		return nil, false // too large, or a word like "nan"
+	}
+	n, _, err := big.ParseFloat(text, 10, 512, big.ToNearestEven)
+	return n, err == nil
 }
 
 // isTruthy returns whether a value is truthy.
@@ -232,112 +208,44 @@ func isTruthy(v interface{}) bool {
 		return val != 0
 	case float64:
 		return val != 0
+	case json.Number:
+		n, ok := toNumber(val)
+		return !ok || n.Sign() != 0
 	default:
 		return true
 	}
 }
 
-// evalEquals evaluates the == operator.
-func evalEquals(left, right string, inputs map[string]interface{}) (bool, error) {
-	lv := resolveValue(left, inputs)
-	rv := resolveValue(right, inputs)
+// equal compares numbers by value and everything else as text. A text in quotes
+// stays a text when it is compared with one: "1.10" is not "1.1".
+func equal(e expression, left, right interface{}) bool {
+	_, leftText := left.(string)
+	_, rightText := right.(string)
+	if leftText && rightText && (e.left.quoted || e.right.quoted) {
+		return left == right
+	}
+	return compare(left, right) == 0
+}
 
-	// Try numeric comparison first.
-	lf, lok := toFloat64(lv)
-	rf, rok := toFloat64(rv)
+// compare orders two values: as numbers if both are, otherwise as texts.
+func compare(left, right interface{}) int {
+	ln, lok := toNumber(left)
+	rn, rok := toNumber(right)
 	if lok && rok {
-		return lf == rf, nil
+		return ln.Cmp(rn)
 	}
-
-	return toString(lv) == toString(rv), nil
+	return strings.Compare(toString(left), toString(right))
 }
 
-// evalNotEquals evaluates the != operator.
-func evalNotEquals(left, right string, inputs map[string]interface{}) (bool, error) {
-	result, err := evalEquals(left, right, inputs)
-	if err != nil {
-		return false, err
-	}
-	return !result, nil
-}
-
-// evalGreaterThan evaluates the > operator.
-func evalGreaterThan(left, right string, inputs map[string]interface{}) (bool, error) {
-	lv := resolveValue(left, inputs)
-	rv := resolveValue(right, inputs)
-
-	lf, lok := toFloat64(lv)
-	rf, rok := toFloat64(rv)
-	if lok && rok {
-		return lf > rf, nil
-	}
-
-	return toString(lv) > toString(rv), nil
-}
-
-// evalLessThan evaluates the < operator.
-func evalLessThan(left, right string, inputs map[string]interface{}) (bool, error) {
-	lv := resolveValue(left, inputs)
-	rv := resolveValue(right, inputs)
-
-	lf, lok := toFloat64(lv)
-	rf, rok := toFloat64(rv)
-	if lok && rok {
-		return lf < rf, nil
-	}
-
-	return toString(lv) < toString(rv), nil
-}
-
-// evalGreaterEquals evaluates the >= operator.
-func evalGreaterEquals(left, right string, inputs map[string]interface{}) (bool, error) {
-	lv := resolveValue(left, inputs)
-	rv := resolveValue(right, inputs)
-
-	lf, lok := toFloat64(lv)
-	rf, rok := toFloat64(rv)
-	if lok && rok {
-		return lf >= rf, nil
-	}
-
-	return toString(lv) >= toString(rv), nil
-}
-
-// evalLessEquals evaluates the <= operator.
-func evalLessEquals(left, right string, inputs map[string]interface{}) (bool, error) {
-	lv := resolveValue(left, inputs)
-	rv := resolveValue(right, inputs)
-
-	lf, lok := toFloat64(lv)
-	rf, rok := toFloat64(rv)
-	if lok && rok {
-		return lf <= rf, nil
-	}
-
-	return toString(lv) <= toString(rv), nil
-}
-
-// evalContains evaluates the contains operator.
-func evalContains(left, right string, inputs map[string]interface{}) (bool, error) {
-	lv := resolveValue(left, inputs)
-	rv := resolveValue(right, inputs)
-
-	ls := toString(lv)
-	rs := toString(rv)
-
-	return strings.Contains(ls, rs), nil
-}
-
-// evalIsEmpty checks if a field value is empty.
-func evalIsEmpty(fieldName string, inputs map[string]interface{}) bool {
-	val := resolveValue(fieldName, inputs)
+// evalIsEmpty checks if the value of an operand is empty.
+func evalIsEmpty(o operand, val interface{}) bool {
 	if val == nil {
 		return true
 	}
 
 	switch v := val.(type) {
 	case string:
-		return v == "" || v == fieldName // v == fieldName means not found in inputs
+		return v == "" || (!o.quoted && v == o.text) // the name itself means not found in inputs
 	case []interface{}:
 		return len(v) == 0
 	case map[string]interface{}:

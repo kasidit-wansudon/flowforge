@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import DataTable, { type Column } from '../../components/common/DataTable';
@@ -9,36 +9,46 @@ import type { Workflow, WorkflowStatus } from '../../types';
 const WorkflowList: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [debouncedSearch, setDebouncedSearch] = useState(search);
-  const [status, setStatus] = useState<WorkflowStatus | ''>(
-    (searchParams.get('status') as WorkflowStatus) || '',
-  );
+  // The address holds the filters: the search field in the header changes it too.
+  const shownSearch = searchParams.get('search') ?? '';
+  const status = (searchParams.get('status') ?? '') as WorkflowStatus | '';
+  const [search, setSearch] = useState(shownSearch);
+  const written = useRef(shownSearch); // what this page has put into the address
   const [page, setPage] = useState(1);
 
-  // Debounce search input
+  const setFilter = useCallback(
+    (name: 'search' | 'status', value: string) =>
+      setSearchParams(
+        (old) => {
+          const next = new URLSearchParams(old);
+          if (value) next.set(name, value);
+          else next.delete(name);
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
+
+  useEffect(() => setPage(1), [shownSearch, status]);
+
   useEffect(() => {
+    if (shownSearch === written.current) return;
+    written.current = shownSearch;
+    setSearch(shownSearch);
+  }, [shownSearch]);
+
+  // Search when the typing pauses
+  useEffect(() => {
+    if (search === written.current) return;
     const timer = setTimeout(() => {
-      setDebouncedSearch(search);
-      setPage(1);
+      written.current = search;
+      setFilter('search', search);
     }, 300);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, setFilter]);
 
-  // Sync search params
-  useEffect(() => {
-    const params: Record<string, string> = {};
-    if (debouncedSearch) params.search = debouncedSearch;
-    if (status) params.status = status;
-    setSearchParams(params, { replace: true });
-  }, [debouncedSearch, status, setSearchParams]);
-
-  const { workflows, total, loading, error } = useWorkflows({
-    page,
-    pageSize: 20,
-    search: debouncedSearch,
-    status,
-  });
+  const { workflows, total, loading, error } = useWorkflows({ page, pageSize: 20, search: shownSearch, status });
 
   const handleRowClick = useCallback(
     (workflow: Workflow) => {
@@ -150,10 +160,7 @@ const WorkflowList: React.FC = () => {
 
         <select
           value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as WorkflowStatus | '');
-            setPage(1);
-          }}
+          onChange={(e) => setFilter('status', e.target.value)}
           className="input w-40"
         >
           <option value="">All Statuses</option>

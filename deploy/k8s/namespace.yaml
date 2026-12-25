@@ -1,8 +1,0 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: flowforge
-  labels:
-    app.kubernetes.io/name: flowforge
-    app.kubernetes.io/part-of: flowforge
-    app.kubernetes.io/managed-by: kubectl

@@ -1,0 +1,22 @@
+# The smallest useful workflow. Runs everywhere:
+#   flowforge run -p name=Ann examples/hello.yaml
+name: Hello
+description: Says hello, then counts the letters of the name.
+
+tasks:
+  - id: greet
+    type: script
+    config:
+      env:
+        NAME: ${params.name}
+      script: |
+        echo "Hello $NAME"
+
+  - id: count
+    type: script
+    depends_on: [greet]
+    config:
+      env:
+        GREETING: ${tasks.greet.stdout}
+      script: |
+        echo "The greeting has $(printf %s "$GREETING" | wc -c | tr -d ' ') characters"

@@ -75,6 +75,7 @@ func (h *HTTPTaskHandler) Execute(ctx context.Context, config HTTPTaskConfig) (*
 
 	// Create a client with the appropriate settings.
 	client := h.buildClient(config)
+	defer client.CloseIdleConnections() // the client is used once
 
 	// Build the request.
 	req, err := buildRequest(ctx, config)

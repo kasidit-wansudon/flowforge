@@ -6,61 +6,43 @@ import DAGViewer from '../../components/dag/DAGViewer';
 import LogViewer from '../../components/log/LogViewer';
 import StatusBadge from '../../components/common/StatusBadge';
 import Modal from '../../components/common/Modal';
-import { api } from '../../api/client';
-import type { TaskState, TaskDefinition } from '../../types';
+import { api, errorText } from '../../api/client';
+import { formatDuration } from '../../format';
 
 const RunDetail: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id = '' } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { run, loading, error } = useRun(id);
-  const { logs, loading: logsLoading } = useRunLogs(id);
-  const [selectedTask, setSelectedTask] = useState<TaskState | null>(null);
+  const { run, loading, error, refetch } = useRun(id);
+  const { logs, loading: logsLoading } = useRunLogs(id, !run || run.status === 'running');
+  const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
 
   const handleCancel = useCallback(async () => {
     if (!id) return;
     try {
       await api.run.cancel(id);
-      setCancelModalOpen(false);
+      refetch();
     } catch (err) {
-      console.error('Failed to cancel run:', err);
+      setActionError(errorText(err));
+    } finally {
+      setCancelModalOpen(false);
     }
-  }, [id]);
+  }, [id, refetch]);
 
   const handleRetry = useCallback(async () => {
     if (!id) return;
     setRetrying(true);
     try {
       const result = await api.run.retry(id);
-      navigate(`/runs/${result.runId}`);
+      navigate(`/runs/${result.run_id}`);
     } catch (err) {
-      console.error('Failed to retry run:', err);
+      setActionError(errorText(err));
     } finally {
       setRetrying(false);
     }
   }, [id, navigate]);
-
-  const formatDuration = (startedAt?: string, completedAt?: string): string => {
-    if (!startedAt) return '--';
-    const start = new Date(startedAt).getTime();
-    const end = completedAt ? new Date(completedAt).getTime() : Date.now();
-    const ms = end - start;
-    if (ms < 1000) return `${ms}ms`;
-    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-    return `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`;
-  };
-
-  // Build synthetic tasks from task states for DAG visualization
-  const syntheticTasks: TaskDefinition[] = (run?.taskStates || []).map((ts) => ({
-    id: ts.taskId,
-    name: ts.taskId,
-    type: 'script' as const,
-    config: {},
-    dependsOn: [],
-    timeout: 30,
-    retry: { maxAttempts: 3, backoffMs: 1000, backoffMultiplier: 2 },
-  }));
 
   if (loading) {
     return (
@@ -84,17 +66,17 @@ const RunDetail: React.FC = () => {
     );
   }
 
-  const isActive = run.status === 'running' || run.status === 'pending';
-  const completedTasks = run.taskStates?.filter((t) => t.status === 'success').length || 0;
-  const totalTasks = run.taskStates?.length || 0;
+  const isActive = run.status === 'running';
+  const completedTasks = run.tasks?.filter((t) => !['pending', 'running'].includes(t.status)).length || 0;
+  const totalTasks = run.tasks?.length || 0;
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-3">
-            <button onClick={() => navigate('/runs')} className="text-slate-400 hover:text-slate-600">
+            <button aria-label="Back to runs" onClick={() => navigate('/runs')} className="text-slate-400 hover:text-slate-600">
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
               </svg>
@@ -102,21 +84,22 @@ const RunDetail: React.FC = () => {
             <h1 className="text-2xl font-bold text-slate-900">Run {run.id.slice(0, 12)}</h1>
             <StatusBadge status={run.status} />
           </div>
-          <div className="mt-2 flex items-center gap-6 text-sm text-slate-500">
+          <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-slate-500">
             <span>
               Workflow:{' '}
               <button
-                onClick={() => navigate(`/workflows/${run.workflowId}`)}
+                onClick={() => navigate(`/workflows/${run.workflow_id}`)}
                 className="font-medium text-forge-600 hover:text-forge-700"
               >
-                {run.workflowName}
+                {run.workflow_name}
               </button>
             </span>
-            <span>Trigger: {run.triggerType}</span>
-            <span>Duration: {formatDuration(run.startedAt, run.completedAt)}</span>
-            {run.startedAt && (
+            <span>Version {run.workflow_version}</span>
+            <span>Trigger: {run.trigger}</span>
+            <span>Duration: {formatDuration(run.started_at, run.ended_at)}</span>
+            {run.started_at && (
               <span>
-                Started {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
+                Started {formatDistanceToNow(new Date(run.started_at), { addSuffix: true })}
               </span>
             )}
           </div>
@@ -151,7 +134,7 @@ const RunDetail: React.FC = () => {
         <div className="card card-body">
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-slate-700">Progress</span>
-            <span className="text-slate-500">{completedTasks} / {totalTasks} tasks complete</span>
+            <span className="text-slate-500">{completedTasks} / {totalTasks} tasks done</span>
           </div>
           <div className="mt-2 h-2 w-full rounded-full bg-slate-200">
             <div
@@ -162,6 +145,10 @@ const RunDetail: React.FC = () => {
         </div>
       )}
 
+      {actionError && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{actionError}</div>
+      )}
+
       {/* Error message */}
       {run.error && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-4">
@@ -170,7 +157,7 @@ const RunDetail: React.FC = () => {
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
             </svg>
             <div>
-              <p className="text-sm font-medium text-red-700">Run Failed</p>
+              <p className="text-sm font-medium text-red-700">{run.status === 'cancelled' ? 'Run cancelled' : 'Run failed'}</p>
               <p className="mt-1 text-sm text-red-600">{run.error}</p>
             </div>
           </div>
@@ -178,10 +165,19 @@ const RunDetail: React.FC = () => {
       )}
 
       {/* DAG Visualization */}
-      {syntheticTasks.length > 0 && (
+      {run.definition && (
         <div>
           <h2 className="mb-3 text-lg font-semibold text-slate-900">Task Graph</h2>
-          <DAGViewer tasks={syntheticTasks} taskStates={run.taskStates} />
+          <DAGViewer tasks={run.definition.tasks} taskStates={run.tasks} />
+        </div>
+      )}
+
+      {Object.keys(run.params).length > 0 && (
+        <div>
+          <h2 className="mb-3 text-lg font-semibold text-slate-900">Parameters</h2>
+          <pre className="max-h-48 overflow-auto rounded-lg bg-slate-900 p-3 font-mono text-xs text-slate-300">
+            {JSON.stringify(run.params, null, 2)}
+          </pre>
         </div>
       )}
 
@@ -189,31 +185,29 @@ const RunDetail: React.FC = () => {
       <div>
         <h2 className="mb-3 text-lg font-semibold text-slate-900">Task Execution</h2>
         <div className="card divide-y divide-slate-100">
-          {run.taskStates && run.taskStates.length > 0 ? (
-            run.taskStates.map((task) => (
-              <div key={task.taskId}>
+          {run.tasks && run.tasks.length > 0 ? (
+            run.tasks.map((task) => (
+              <div key={task.id}>
                 <button
                   onClick={() =>
                     setSelectedTask(
-                      selectedTask?.taskId === task.taskId ? null : task,
+                      selectedTask === task.id ? null : task.id,
                     )
                   }
                   className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-slate-50"
                 >
                   <div className="flex items-center gap-3">
                     <StatusBadge status={task.status} size="sm" />
-                    <span className="font-medium text-slate-900">{task.taskId}</span>
-                    <span className="text-xs text-slate-400">
-                      Attempt {task.attempt}
-                    </span>
+                    <span className="font-medium text-slate-900">{task.id}</span>
+                    {task.attempt > 1 && <span className="text-xs text-slate-500">{task.attempt} attempts</span>}
                   </div>
                   <div className="flex items-center gap-4">
                     <span className="font-mono text-xs text-slate-500">
-                      {formatDuration(task.startedAt, task.completedAt)}
+                      {formatDuration(task.started_at, task.ended_at)}
                     </span>
                     <svg
                       className={`h-4 w-4 text-slate-400 transition-transform ${
-                        selectedTask?.taskId === task.taskId ? 'rotate-180' : ''
+                        selectedTask === task.id ? 'rotate-180' : ''
                       }`}
                       fill="none"
                       viewBox="0 0 24 24"
@@ -226,25 +220,25 @@ const RunDetail: React.FC = () => {
                 </button>
 
                 {/* Expanded task details */}
-                {selectedTask?.taskId === task.taskId && (
+                {selectedTask === task.id && (
                   <div className="border-t border-slate-100 bg-slate-50 px-4 py-4">
-                    <div className="grid grid-cols-2 gap-4 text-sm">
+                    <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
                       <div>
                         <span className="text-xs font-medium text-slate-500">Started At</span>
                         <p className="mt-0.5 text-slate-700">
-                          {task.startedAt ? format(new Date(task.startedAt), 'PPpp') : '--'}
+                          {task.started_at ? format(new Date(task.started_at), 'PPpp') : '--'}
                         </p>
                       </div>
                       <div>
                         <span className="text-xs font-medium text-slate-500">Completed At</span>
                         <p className="mt-0.5 text-slate-700">
-                          {task.completedAt ? format(new Date(task.completedAt), 'PPpp') : '--'}
+                          {task.ended_at ? format(new Date(task.ended_at), 'PPpp') : '--'}
                         </p>
                       </div>
                       <div>
                         <span className="text-xs font-medium text-slate-500">Duration</span>
                         <p className="mt-0.5 font-mono text-slate-700">
-                          {formatDuration(task.startedAt, task.completedAt)}
+                          {formatDuration(task.started_at, task.ended_at)}
                         </p>
                       </div>
                       <div>

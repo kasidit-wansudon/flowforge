@@ -1,9 +1,10 @@
-export type WorkflowStatus = 'active' | 'inactive' | 'draft' | 'archived';
-export type RunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
+// The types of the REST API, see internal/store and internal/workflow/definition.
+
+export type WorkflowStatus = 'active' | 'inactive';
+export type RunStatus = 'running' | 'success' | 'failed' | 'cancelled';
 export type TaskStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped' | 'cancelled';
-export type TriggerType = 'manual' | 'schedule' | 'webhook' | 'event';
-export type TaskType = 'http' | 'script' | 'condition' | 'parallel' | 'delay';
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+export type TaskType = 'http' | 'script' | 'condition' | 'delay';
+export type LogLevel = 'info' | 'warn' | 'error';
 
 export interface Workflow {
   id: string;
@@ -11,116 +12,97 @@ export interface Workflow {
   description: string;
   version: number;
   status: WorkflowStatus;
-  taskCount: number;
-  createdAt: string;
-  updatedAt: string;
+  task_count: number;
+  created_at: string;
+  updated_at: string;
+  /** Only when a single workflow is requested. */
+  definition?: WorkflowDefinition;
 }
 
 export interface WorkflowDefinition {
+  id?: string;
+  name: string;
+  description?: string;
+  version?: number;
+  triggers?: TriggerDefinition[];
   tasks: TaskDefinition[];
-  triggers: TriggerDefinition[];
-  metadata: Record<string, string>;
+  on_failure?: { webhook?: string };
+  timeout?: string;
+  metadata?: Record<string, string>;
 }
 
 export interface TaskDefinition {
   id: string;
-  name: string;
+  name?: string;
   type: TaskType;
-  config: Record<string, unknown>;
-  dependsOn: string[];
-  timeout: number;
-  retry: RetryConfig;
+  config?: Record<string, unknown>;
+  depends_on?: string[];
+  /** Like "30s" or "5m". */
+  timeout?: string;
+  retry?: RetryConfig;
+  condition?: string;
 }
 
 export interface RetryConfig {
-  maxAttempts: number;
-  backoffMs: number;
-  backoffMultiplier: number;
+  max_retries: number;
+  initial_delay?: string;
+  max_delay?: string;
+  multiplier?: number;
+  strategy?: 'fixed' | 'linear' | 'exponential';
 }
 
 export interface TriggerDefinition {
-  type: TriggerType;
-  config: Record<string, unknown>;
+  type: 'cron' | 'webhook' | 'manual';
+  config?: Record<string, unknown>;
 }
 
 export interface Run {
   id: string;
-  workflowId: string;
-  workflowName: string;
+  workflow_id: string;
+  workflow_name: string;
+  workflow_version: number;
   status: RunStatus;
-  triggerType: TriggerType;
-  startedAt: string;
-  completedAt?: string;
-  taskStates: TaskState[];
+  trigger: string;
+  params: Record<string, unknown>;
   error?: string;
+  started_at: string;
+  ended_at?: string;
+  tasks: TaskState[];
+  /** Only when a single run is requested. */
+  definition?: WorkflowDefinition;
 }
 
 export interface TaskState {
-  taskId: string;
+  id: string;
   status: TaskStatus;
-  startedAt?: string;
-  completedAt?: string;
   attempt: number;
   output?: Record<string, unknown>;
   error?: string;
-}
-
-export interface DashboardStats {
-  totalWorkflows: number;
-  activeRuns: number;
-  successRate: number;
-  avgDuration: number;
-  recentRuns: Run[];
+  started_at?: string;
+  ended_at?: string;
 }
 
 export interface LogEntry {
+  seq: number;
   timestamp: string;
   level: LogLevel;
+  task_id?: string;
   message: string;
-  taskId?: string;
-  metadata?: Record<string, unknown>;
 }
 
-export interface ApiError {
-  status: number;
-  message: string;
-  details?: string;
+export interface Stats {
+  workflows: number;
+  active_runs: number;
+  success_rate: number | null;
+  avg_duration_ms: number | null;
+  by_status: Partial<Record<RunStatus, number>>;
+  hours: { time: string; success: number; failed: number; other: number }[];
+  recent_runs: Run[];
 }
 
-export interface PaginatedResponse<T> {
+export interface Page<T> {
   data: T[];
   total: number;
   page: number;
-  pageSize: number;
-}
-
-export interface HealthStatus {
-  status: 'healthy' | 'degraded' | 'unhealthy';
-  components: ComponentHealth[];
-  version: string;
-  uptime: number;
-}
-
-export interface ComponentHealth {
-  name: string;
-  status: 'healthy' | 'degraded' | 'unhealthy';
-  latencyMs: number;
-  message?: string;
-}
-
-export interface ApiKey {
-  id: string;
-  name: string;
-  prefix: string;
-  createdAt: string;
-  lastUsedAt?: string;
-  expiresAt?: string;
-}
-
-export interface SystemMetrics {
-  cpu: number;
-  memory: number;
-  goroutines: number;
-  openConnections: number;
-  requestsPerSecond: number;
+  page_size: number;
 }

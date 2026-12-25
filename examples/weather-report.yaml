@@ -1,0 +1,56 @@
+# Calls a public API without a key, decides on the answer and joins both branches.
+#   flowforge run examples/weather-report.yaml
+name: Weather report
+description: Asks for the temperature in Bangkok every morning and writes a sentence.
+
+triggers:
+  - type: cron
+    config:
+      schedule: "CRON_TZ=Asia/Bangkok 0 7 * * *"
+
+timeout: 2m
+
+tasks:
+  - id: fetch
+    name: Fetch the weather
+    type: http
+    config:
+      url: https://api.open-meteo.com/v1/forecast?latitude=13.75&longitude=100.5&current=temperature_2m
+    timeout: 15s
+    retry:
+      max_retries: 3
+      initial_delay: 2s
+      strategy: exponential
+
+  - id: is-hot
+    name: Above 30 degrees?
+    type: condition
+    depends_on: [fetch]
+    config:
+      expression: tasks.fetch.json.current.temperature_2m > 30
+      on_true: hot
+      on_false: mild
+
+  - id: hot
+    name: Hot day
+    type: script
+    depends_on: [is-hot]
+    config:
+      script: echo "Drink enough water."
+
+  - id: mild
+    name: Mild day
+    type: script
+    depends_on: [is-hot]
+    config:
+      script: echo "Take a walk."
+
+  - id: report
+    name: Write the report
+    type: script
+    depends_on: [hot, mild]
+    config:
+      env:
+        TEMPERATURE: ${tasks.fetch.json.current.temperature_2m}
+      script: |
+        echo "It is $TEMPERATURE degrees in Bangkok."

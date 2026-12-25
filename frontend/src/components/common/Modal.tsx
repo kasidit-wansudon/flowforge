@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 interface ModalProps {
   open: boolean;
@@ -43,20 +44,24 @@ const Modal: React.FC<ModalProps> = ({ open, onClose, title, children, footer, s
     }
   };
 
-  return (
+  return createPortal(
     <div
       ref={overlayRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       onClick={handleOverlayClick}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
     >
       <div
-        className={`w-full ${sizeClasses[size]} animate-in fade-in zoom-in rounded-xl bg-white shadow-xl`}
+        className={`w-full ${sizeClasses[size]} flex max-h-full flex-col rounded-xl bg-white shadow-xl`}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -66,7 +71,7 @@ const Modal: React.FC<ModalProps> = ({ open, onClose, title, children, footer, s
         </div>
 
         {/* Content */}
-        <div className="px-6 py-4">{children}</div>
+        <div className="min-h-0 overflow-y-auto px-6 py-4">{children}</div>
 
         {/* Footer */}
         {footer && (
@@ -75,7 +80,8 @@ const Modal: React.FC<ModalProps> = ({ open, onClose, title, children, footer, s
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

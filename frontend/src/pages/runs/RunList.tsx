@@ -4,13 +4,14 @@ import { format, formatDistanceToNow } from 'date-fns';
 import DataTable, { type Column } from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import { useRuns } from '../../hooks/useRuns';
+import { formatDuration } from '../../format';
 import type { Run, RunStatus } from '../../types';
 
 const RunList: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialWorkflowId = searchParams.get('workflowId') || '';
-  const [status, setStatus] = useState<RunStatus | ''>('');
+  const initialWorkflowId = searchParams.get('workflow_id') || '';
+  const [status, setStatus] = useState<RunStatus | ''>((searchParams.get('status') as RunStatus) || '');
   const [workflowFilter, setWorkflowFilter] = useState(initialWorkflowId);
   const [page, setPage] = useState(1);
 
@@ -18,20 +19,8 @@ const RunList: React.FC = () => {
     page,
     pageSize: 20,
     status,
-    workflowId: workflowFilter || undefined,
-    pollInterval: 5000,
+    workflowId: workflowFilter,
   });
-
-  const formatDuration = (run: Run): string => {
-    if (!run.startedAt) return '--';
-    const start = new Date(run.startedAt).getTime();
-    const end = run.completedAt ? new Date(run.completedAt).getTime() : Date.now();
-    const durationMs = end - start;
-
-    if (durationMs < 1000) return `${durationMs}ms`;
-    if (durationMs < 60000) return `${(durationMs / 1000).toFixed(1)}s`;
-    return `${Math.floor(durationMs / 60000)}m ${Math.floor((durationMs % 60000) / 1000)}s`;
-  };
 
   const columns: Column<Run>[] = [
     {
@@ -43,11 +32,11 @@ const RunList: React.FC = () => {
       ),
     },
     {
-      key: 'workflowName',
+      key: 'workflow_name',
       header: 'Workflow',
       sortable: true,
       render: (run) => (
-        <span className="font-medium text-slate-900">{run.workflowName}</span>
+        <span className="font-medium text-slate-900">{run.workflow_name}</span>
       ),
     },
     {
@@ -57,39 +46,39 @@ const RunList: React.FC = () => {
       render: (run) => <StatusBadge status={run.status} />,
     },
     {
-      key: 'triggerType',
+      key: 'trigger',
       header: 'Trigger',
       width: '100px',
       render: (run) => (
         <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-          {run.triggerType === 'manual' && (
+          {run.trigger === 'manual' && (
             <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
             </svg>
           )}
-          {run.triggerType === 'schedule' && (
+          {run.trigger === 'cron' && (
             <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
           )}
-          {run.triggerType === 'webhook' && (
+          {run.trigger === 'webhook' && (
             <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m9.86-4.071a4.5 4.5 0 00-1.242-7.244l4.5-4.5a4.5 4.5 0 016.364 6.364l-1.757 1.757" />
             </svg>
           )}
-          {run.triggerType.charAt(0).toUpperCase() + run.triggerType.slice(1)}
+          {run.trigger.charAt(0).toUpperCase() + run.trigger.slice(1)}
         </span>
       ),
     },
     {
-      key: 'startedAt',
+      key: 'started_at',
       header: 'Started',
       width: '160px',
       sortable: true,
       render: (run) =>
-        run.startedAt ? (
-          <span className="text-slate-500" title={format(new Date(run.startedAt), 'PPpp')}>
-            {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
+        run.started_at ? (
+          <span className="text-slate-500" title={format(new Date(run.started_at), 'PPpp')}>
+            {formatDistanceToNow(new Date(run.started_at), { addSuffix: true })}
           </span>
         ) : (
           <span className="text-slate-400">--</span>
@@ -100,7 +89,7 @@ const RunList: React.FC = () => {
       header: 'Duration',
       width: '100px',
       render: (run) => (
-        <span className="font-mono text-xs text-slate-600">{formatDuration(run)}</span>
+        <span className="font-mono text-xs text-slate-600">{formatDuration(run.started_at, run.ended_at)}</span>
       ),
     },
     {
@@ -108,8 +97,8 @@ const RunList: React.FC = () => {
       header: 'Tasks',
       width: '100px',
       render: (run) => {
-        const completed = run.taskStates?.filter((t) => t.status === 'success').length || 0;
-        const total = run.taskStates?.length || 0;
+        const completed = run.tasks?.filter((t) => ['success', 'skipped'].includes(t.status)).length || 0;
+        const total = run.tasks?.length || 0;
         const pct = total > 0 ? (completed / total) * 100 : 0;
         return (
           <div className="flex items-center gap-2">
@@ -140,7 +129,7 @@ const RunList: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <select
           value={status}
           onChange={(e) => {
@@ -150,7 +139,6 @@ const RunList: React.FC = () => {
           className="input w-40"
         >
           <option value="">All Statuses</option>
-          <option value="pending">Pending</option>
           <option value="running">Running</option>
           <option value="success">Success</option>
           <option value="failed">Failed</option>

@@ -2,8 +2,10 @@
 package definition
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -13,15 +15,15 @@ import (
 
 // WorkflowDefinition represents a complete workflow specification.
 type WorkflowDefinition struct {
-	ID          string            `json:"id" yaml:"id"`
-	Name        string            `json:"name" yaml:"name"`
-	Description string            `json:"description,omitempty" yaml:"description,omitempty"`
-	Version     int               `json:"version" yaml:"version"`
+	ID          string              `json:"id" yaml:"id"`
+	Name        string              `json:"name" yaml:"name"`
+	Description string              `json:"description,omitempty" yaml:"description,omitempty"`
+	Version     int                 `json:"version" yaml:"version"`
 	Triggers    []TriggerDefinition `json:"triggers,omitempty" yaml:"triggers,omitempty"`
-	Tasks       []TaskDefinition  `json:"tasks" yaml:"tasks"`
-	OnFailure   *FailureAction    `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
-	Timeout     Duration          `json:"timeout,omitempty" yaml:"timeout,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty" yaml:"metadata,omitempty"`
+	Tasks       []TaskDefinition    `json:"tasks" yaml:"tasks"`
+	OnFailure   *FailureAction      `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
+	Timeout     Duration            `json:"timeout,omitzero" yaml:"timeout,omitempty"`
+	Metadata    map[string]string   `json:"metadata,omitempty" yaml:"metadata,omitempty"`
 }
 
 // TaskDefinition represents a single task within a workflow.
@@ -31,7 +33,7 @@ type TaskDefinition struct {
 	Type      string         `json:"type" yaml:"type"`
 	Config    map[string]any `json:"config,omitempty" yaml:"config,omitempty"`
 	DependsOn []string       `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
-	Timeout   Duration       `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	Timeout   Duration       `json:"timeout,omitzero" yaml:"timeout,omitempty"`
 	Retry     *RetryConfig   `json:"retry,omitempty" yaml:"retry,omitempty"`
 	Condition string         `json:"condition,omitempty" yaml:"condition,omitempty"`
 }
@@ -45,19 +47,16 @@ type TriggerDefinition struct {
 // RetryConfig specifies retry behavior for a task.
 type RetryConfig struct {
 	MaxRetries   int      `json:"max_retries" yaml:"max_retries"`
-	InitialDelay Duration `json:"initial_delay,omitempty" yaml:"initial_delay,omitempty"`
-	MaxDelay     Duration `json:"max_delay,omitempty" yaml:"max_delay,omitempty"`
+	InitialDelay Duration `json:"initial_delay,omitzero" yaml:"initial_delay,omitempty"`
+	MaxDelay     Duration `json:"max_delay,omitzero" yaml:"max_delay,omitempty"`
 	Multiplier   float64  `json:"multiplier,omitempty" yaml:"multiplier,omitempty"`
 	Strategy     string   `json:"strategy,omitempty" yaml:"strategy,omitempty"`
 }
 
 // FailureAction defines what happens when a workflow fails.
 type FailureAction struct {
-	Action      string         `json:"action" yaml:"action"`
-	NotifyEmail string         `json:"notify_email,omitempty" yaml:"notify_email,omitempty"`
-	RetryAll    bool           `json:"retry_all,omitempty" yaml:"retry_all,omitempty"`
-	Webhook     string         `json:"webhook,omitempty" yaml:"webhook,omitempty"`
-	Config      map[string]any `json:"config,omitempty" yaml:"config,omitempty"`
+	// Webhook receives a POST request with the run as JSON.
+	Webhook string `json:"webhook,omitempty" yaml:"webhook,omitempty"`
 }
 
 // Duration is a wrapper around time.Duration that supports YAML/JSON marshaling
@@ -140,11 +139,15 @@ func Parse(data []byte, format string) (*WorkflowDefinition, error) {
 
 	switch strings.ToLower(format) {
 	case "yaml", "yml":
-		if err := yaml.Unmarshal(data, def); err != nil {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true) // a misspelled field must not be ignored silently
+		if err := dec.Decode(def); err != nil {
 			return nil, fmt.Errorf("failed to parse YAML workflow definition: %w", err)
 		}
 	case "json":
-		if err := json.Unmarshal(data, def); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(def); err != nil {
 			return nil, fmt.Errorf("failed to parse JSON workflow definition: %w", err)
 		}
 	default:
@@ -154,11 +157,28 @@ func Parse(data []byte, format string) (*WorkflowDefinition, error) {
 	return def, nil
 }
 
+var notInID = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Normalize fills in what may be left out of a file: the ID (from the name), the
+// version, and task names (the task ID).
+func (d *WorkflowDefinition) Normalize() {
+	if d.ID == "" {
+		d.ID = strings.Trim(notInID.ReplaceAllString(strings.ToLower(d.Name), "-"), "-")
+	}
+	if d.Version == 0 {
+		d.Version = 1
+	}
+	for i := range d.Tasks {
+		if d.Tasks[i].Name == "" {
+			d.Tasks[i].Name = d.Tasks[i].ID
+		}
+	}
+}
+
 // validTriggerTypes lists all supported trigger types.
 var validTriggerTypes = map[string]bool{
 	"cron":    true,
 	"webhook": true,
-	"event":   true,
 	"manual":  true,
 }
 
@@ -167,13 +187,7 @@ var validTaskTypes = map[string]bool{
 	"http":      true,
 	"script":    true,
 	"condition": true,
-	"parallel":  true,
 	"delay":     true,
-	"plugin":    true,
-	"approval":  true,
-	"notify":    true,
-	"transform": true,
-	"subflow":   true,
 }
 
 // Validate validates a workflow definition for correctness.
@@ -215,10 +229,6 @@ func Validate(def *WorkflowDefinition) error {
 		case "webhook":
 			if _, ok := trigger.Config["path"]; !ok {
 				errs = append(errs, fmt.Sprintf("trigger[%d]: webhook trigger requires 'path' in config", i))
-			}
-		case "event":
-			if _, ok := trigger.Config["pattern"]; !ok {
-				errs = append(errs, fmt.Sprintf("trigger[%d]: event trigger requires 'pattern' in config", i))
 			}
 		}
 	}

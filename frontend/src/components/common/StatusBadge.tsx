@@ -20,8 +20,6 @@ const statusConfig: Record<string, { bg: string; text: string; dot: string }> = 
   // Workflow statuses
   active: { bg: 'bg-green-50', text: 'text-green-700', dot: 'bg-green-500' },
   inactive: { bg: 'bg-slate-50', text: 'text-slate-600', dot: 'bg-slate-400' },
-  draft: { bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-500' },
-  archived: { bg: 'bg-slate-50', text: 'text-slate-500', dot: 'bg-slate-300' },
 };
 
 const StatusBadge: React.FC<StatusBadgeProps> = ({ status, size = 'md', pulse = false }) => {

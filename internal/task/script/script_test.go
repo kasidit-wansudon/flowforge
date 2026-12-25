@@ -2,6 +2,7 @@ package script
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -266,5 +267,49 @@ func TestParseConfig(t *testing.T) {
 	}
 	if cfg.Script != `echo hello` {
 		t.Errorf("expected script 'echo hello', got %q", cfg.Script)
+	}
+}
+
+func TestServerEnvironmentStaysPrivate(t *testing.T) {
+	t.Setenv("SERVER_SECRET", "do-not-leak")
+	result, err := NewScriptTaskHandler().Execute(context.Background(), ScriptTaskConfig{Language: "bash", Script: "env; which bash"})
+	if err != nil || !result.Success {
+		t.Fatalf("%v %+v", err, result)
+	}
+	if strings.Contains(result.Stdout, "do-not-leak") {
+		t.Error("script can read the environment of the server")
+	}
+}
+
+func TestTimeoutEndsChildProcesses(t *testing.T) {
+	marker := t.TempDir() + "/child-survived"
+	start := time.Now()
+	result, err := NewScriptTaskHandler().Execute(context.Background(), ScriptTaskConfig{
+		Language: "bash",
+		Script:   `(sleep 1; echo x > "$MARKER") & wait`,
+		Env:      map[string]string{"MARKER": marker},
+		Timeout:  200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Success || !strings.Contains(result.Error, "timed out") {
+		t.Errorf("got %+v", result)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("took %s", d)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a child process went on after the timeout")
+	}
+}
+
+func TestOutputIsLimited(t *testing.T) {
+	h := NewScriptTaskHandler()
+	h.MaxOutputSize = 10
+	result, err := h.Execute(context.Background(), ScriptTaskConfig{Language: "bash", Script: "printf '%0100d' 1"})
+	if err != nil || !strings.HasPrefix(result.Stdout, "0000000000\n...") {
+		t.Errorf("%v %q", err, result.Stdout)
 	}
 }

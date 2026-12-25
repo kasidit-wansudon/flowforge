@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -37,41 +36,33 @@ var supportedLanguages = map[string]languageConfig{
 	"bash": {
 		Command: "bash",
 		Flag:    "-c",
-		UseTempFile: false,
 	},
 	"sh": {
 		Command: "sh",
 		Flag:    "-c",
-		UseTempFile: false,
 	},
 	"python3": {
-		Command:     "python3",
-		Flag:        "-c",
-		UseTempFile: false,
+		Command: "python3",
+		Flag:    "-c",
 	},
 	"python": {
-		Command:     "python3",
-		Flag:        "-c",
-		UseTempFile: false,
+		Command: "python3",
+		Flag:    "-c",
 	},
 	"node": {
-		Command:     "node",
-		Flag:        "-e",
-		UseTempFile: false,
+		Command: "node",
+		Flag:    "-e",
 	},
 	"nodejs": {
-		Command:     "node",
-		Flag:        "-e",
-		UseTempFile: false,
+		Command: "node",
+		Flag:    "-e",
 	},
 }
 
 // languageConfig defines how to run a specific language.
 type languageConfig struct {
-	Command     string
-	Flag        string
-	UseTempFile bool
-	Extension   string
+	Command string
+	Flag    string
 }
 
 // ScriptTaskHandler executes script tasks.
@@ -114,36 +105,33 @@ func (h *ScriptTaskHandler) Execute(ctx context.Context, config ScriptTaskConfig
 	}
 
 	// Build the command.
-	var cmd *exec.Cmd
-	if langCfg.UseTempFile {
-		tmpFile, err := h.writeTempScript(config.Script, langCfg.Extension)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create temp script file: %w", err)
-		}
-		defer os.Remove(tmpFile)
-
-		cmd = exec.CommandContext(ctx, langCfg.Command, tmpFile)
-	} else {
-		cmd = exec.CommandContext(ctx, langCfg.Command, langCfg.Flag, config.Script)
-	}
+	cmd := exec.CommandContext(ctx, langCfg.Command, langCfg.Flag, config.Script)
 
 	// Set working directory.
 	if config.WorkDir != "" {
 		cmd.Dir = config.WorkDir
 	}
 
-	// Set environment variables.
-	if len(config.Env) > 0 {
-		cmd.Env = os.Environ()
-		for k, v := range config.Env {
-			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
+	// Scripts get a small environment and their own variables. The environment of
+	// the server stays private, it can hold secrets.
+	cmd.Env = []string{}
+	for _, name := range []string{"PATH", "HOME", "LANG", "TZ", "TMPDIR"} {
+		if v, ok := os.LookupEnv(name); ok {
+			cmd.Env = append(cmd.Env, name+"="+v)
 		}
 	}
+	for k, v := range config.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+
+	// End everything the script has started, not only the interpreter.
+	stopGroup(cmd)
+	cmd.WaitDelay = 2 * time.Second
 
 	// Capture stdout and stderr.
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout, stderr := &limitedBuffer{max: h.maxOutput()}, &limitedBuffer{max: h.maxOutput()}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	// Execute.
 	start := time.Now()
@@ -151,17 +139,13 @@ func (h *ScriptTaskHandler) Execute(ctx context.Context, config ScriptTaskConfig
 	duration := time.Since(start)
 
 	result := &Result{
-		Stdout:   h.truncateOutput(stdout.String()),
-		Stderr:   h.truncateOutput(stderr.String()),
+		Stdout:   stdout.String(),
+		Stderr:   stderr.String(),
 		Duration: duration,
 	}
 
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			result.ExitCode = exitErr.ExitCode()
-			result.Success = false
-			result.Error = fmt.Sprintf("script exited with code %d", result.ExitCode)
-		} else if ctx.Err() == context.DeadlineExceeded {
+		if ctx.Err() == context.DeadlineExceeded {
 			result.ExitCode = -1
 			result.Success = false
 			result.Error = fmt.Sprintf("script timed out after %s", config.Timeout)
@@ -169,6 +153,10 @@ func (h *ScriptTaskHandler) Execute(ctx context.Context, config ScriptTaskConfig
 			result.ExitCode = -1
 			result.Success = false
 			result.Error = "script execution was cancelled"
+		} else if exitErr, ok := err.(*exec.ExitError); ok {
+			result.ExitCode = exitErr.ExitCode()
+			result.Success = false
+			result.Error = fmt.Sprintf("script exited with code %d", result.ExitCode)
 		} else {
 			result.ExitCode = -1
 			result.Success = false
@@ -231,50 +219,36 @@ func (h *ScriptTaskHandler) applyDefaults(config *ScriptTaskConfig) {
 	}
 }
 
-// writeTempScript writes the script to a temporary file and returns the path.
-func (h *ScriptTaskHandler) writeTempScript(script, extension string) (string, error) {
-	if extension == "" {
-		extension = ".sh"
+func (h *ScriptTaskHandler) maxOutput() int {
+	if h.MaxOutputSize <= 0 {
+		return 1 << 20 // 1MB default
 	}
-
-	tmpDir := os.TempDir()
-	tmpFile := filepath.Join(tmpDir, fmt.Sprintf("flowforge-script-*%s", extension))
-
-	f, err := os.CreateTemp(tmpDir, filepath.Base(tmpFile))
-	if err != nil {
-		return "", err
-	}
-
-	if _, err := f.WriteString(script); err != nil {
-		f.Close()
-		os.Remove(f.Name())
-		return "", err
-	}
-
-	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-
-	// Make the file executable.
-	if err := os.Chmod(f.Name(), 0700); err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-
-	return f.Name(), nil
+	return h.MaxOutputSize
 }
 
-// truncateOutput truncates output to the configured maximum size.
-func (h *ScriptTaskHandler) truncateOutput(s string) string {
-	maxSize := h.MaxOutputSize
-	if maxSize <= 0 {
-		maxSize = 1 << 20 // 1MB default
+// limitedBuffer keeps the first max bytes and drops the rest, so that a script
+// cannot fill the memory of the server.
+type limitedBuffer struct {
+	buf       bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.buf.Len(); len(p) > room {
+		b.buf.Write(p[:room])
+		b.truncated = true
+	} else {
+		b.buf.Write(p)
 	}
-	if len(s) > maxSize {
-		return s[:maxSize] + "\n... (output truncated)"
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string {
+	if b.truncated {
+		return b.buf.String() + "\n... (output truncated)"
 	}
-	return s
+	return b.buf.String()
 }
 
 // ParseConfig parses a generic config map into a ScriptTaskConfig.

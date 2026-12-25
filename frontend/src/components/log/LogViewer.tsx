@@ -9,14 +9,12 @@ interface LogViewerProps {
 }
 
 const levelStyles: Record<LogLevel, string> = {
-  debug: 'log-debug',
   info: 'log-info',
   warn: 'log-warn',
   error: 'log-error',
 };
 
 const levelBadgeStyles: Record<LogLevel, string> = {
-  debug: 'bg-slate-700 text-slate-300',
   info: 'bg-green-900/50 text-green-400',
   warn: 'bg-yellow-900/50 text-yellow-400',
   error: 'bg-red-900/50 text-red-400',
@@ -54,9 +52,9 @@ const LogViewer: React.FC<LogViewerProps> = ({ logs, loading = false, maxHeight 
   return (
     <div className="card overflow-hidden">
       {/* Toolbar */}
-      <div className="flex items-center gap-3 border-b border-slate-700 bg-slate-900 px-4 py-2">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-700 bg-slate-900 px-4 py-2">
         <div className="flex items-center gap-1">
-          {(['all', 'debug', 'info', 'warn', 'error'] as const).map((level) => (
+          {(['all', 'info', 'warn', 'error'] as const).map((level) => (
             <button
               key={level}
               onClick={() => setFilter(level)}
@@ -131,20 +129,20 @@ const LogViewer: React.FC<LogViewerProps> = ({ logs, loading = false, maxHeight 
           </div>
         ) : (
           <div className="space-y-0.5">
-            {filteredLogs.map((log, index) => (
-              <div key={index} className="log-line flex items-start gap-2 py-0.5">
-                <span className="shrink-0 text-slate-600">
+            {filteredLogs.map((log) => (
+              <div key={log.seq} className="log-line flex items-start gap-2 py-0.5">
+                <span className="shrink-0 text-slate-400">
                   {format(new Date(log.timestamp), 'HH:mm:ss.SSS')}
                 </span>
                 <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${levelBadgeStyles[log.level]}`}>
                   {log.level}
                 </span>
-                {log.taskId && (
+                {log.task_id && (
                   <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                    {log.taskId}
+                    {log.task_id}
                   </span>
                 )}
-                <span className={levelStyles[log.level]}>{log.message}</span>
+                <span className={`min-w-0 whitespace-pre-wrap break-words ${levelStyles[log.level]}`}>{log.message}</span>
               </div>
             ))}
           </div>

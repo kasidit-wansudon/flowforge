@@ -1,0 +1,45 @@
+# Started by a push on GitHub: add a webhook with the address
+# https://your-server/hooks/ci, content type application/json, and the value of
+# FLOWFORGE_SECRET_GITHUB_WEBHOOK as secret.
+name: CI
+description: Clones a Go repository and checks it with two tasks at the same time.
+
+triggers:
+  - type: webhook
+    config:
+      path: ci
+      secret: ${secrets.GITHUB_WEBHOOK}
+
+timeout: 15m
+
+on_failure:
+  webhook: ${secrets.FAILURE_WEBHOOK}
+
+tasks:
+  - id: checkout
+    type: script
+    config:
+      env:
+        REPOSITORY: ${params.repository.clone_url}
+        COMMIT: ${params.after}
+      script: |
+        set -e
+        dir=$(mktemp -d)
+        git clone --quiet -- "$REPOSITORY" "$dir" >&2
+        git -C "$dir" checkout --quiet "$COMMIT" >&2
+        echo "{\"dir\": \"$dir\"}"
+
+  - id: vet
+    type: script
+    depends_on: [checkout]
+    config:
+      work_dir: ${tasks.checkout.json.dir}
+      script: go vet ./...
+
+  - id: test
+    type: script
+    depends_on: [checkout]
+    timeout: 10m
+    config:
+      work_dir: ${tasks.checkout.json.dir}
+      script: go test ./...

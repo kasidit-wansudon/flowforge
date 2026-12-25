@@ -76,31 +76,31 @@ const WorkflowList: React.FC = () => {
       render: (w) => <StatusBadge status={w.status} />,
     },
     {
-      key: 'taskCount',
+      key: 'task_count',
       header: 'Tasks',
       width: '80px',
       sortable: true,
-      render: (w) => <span className="text-slate-600">{w.taskCount}</span>,
+      render: (w) => <span className="text-slate-600">{w.task_count}</span>,
     },
     {
-      key: 'updatedAt',
+      key: 'updated_at',
       header: 'Last Updated',
       width: '160px',
       sortable: true,
       render: (w) => (
         <span className="text-slate-500">
-          {format(new Date(w.updatedAt), 'MMM d, yyyy HH:mm')}
+          {format(new Date(w.updated_at), 'MMM d, yyyy HH:mm')}
         </span>
       ),
     },
     {
-      key: 'createdAt',
+      key: 'created_at',
       header: 'Created',
       width: '140px',
       sortable: true,
       render: (w) => (
         <span className="text-slate-500">
-          {format(new Date(w.createdAt), 'MMM d, yyyy')}
+          {format(new Date(w.created_at), 'MMM d, yyyy')}
         </span>
       ),
     },
@@ -128,7 +128,7 @@ const WorkflowList: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 max-w-md">
           <svg
             className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -159,8 +159,6 @@ const WorkflowList: React.FC = () => {
           <option value="">All Statuses</option>
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
-          <option value="draft">Draft</option>
-          <option value="archived">Archived</option>
         </select>
       </div>
 

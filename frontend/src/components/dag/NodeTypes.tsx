@@ -6,7 +6,6 @@ export interface TaskNodeData {
   label: string;
   taskType: TaskType;
   status?: TaskStatus;
-  isEditor?: boolean;
 }
 
 const typeConfig: Record<TaskType, { color: string; bg: string; border: string; icon: React.ReactNode }> = {
@@ -40,16 +39,6 @@ const typeConfig: Record<TaskType, { color: string; bg: string; border: string; 
       </svg>
     ),
   },
-  parallel: {
-    color: 'text-purple-700',
-    bg: 'bg-purple-50',
-    border: 'border-purple-300',
-    icon: (
-      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
-      </svg>
-    ),
-  },
   delay: {
     color: 'text-slate-600',
     bg: 'bg-slate-50',
@@ -72,7 +61,7 @@ const statusBorderColors: Record<TaskStatus, string> = {
 };
 
 const TaskNode: React.FC<NodeProps<TaskNodeData>> = memo(({ data, selected }) => {
-  const config = typeConfig[data.taskType] || typeConfig.http;
+  const config = typeConfig[data.taskType] ?? typeConfig.script;
   const statusBorder = data.status ? statusBorderColors[data.status] : '';
   const isRunning = data.status === 'running';
 

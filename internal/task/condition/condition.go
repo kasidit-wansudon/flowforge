@@ -159,16 +159,19 @@ func lookupNested(path string, inputs map[string]interface{}) interface{} {
 	parts := strings.Split(path, ".")
 	var current interface{} = inputs
 
-	for _, part := range parts {
+	for i, part := range parts {
 		switch v := current.(type) {
 		case map[string]interface{}:
 			val, ok := v[part]
 			if !ok {
-				return path // Return as string literal if not found.
+				if i == 0 {
+					return path // A bare word is a string literal.
+				}
+				return nil // params.approved without that param is empty, not true.
 			}
 			current = val
 		default:
-			return path
+			return nil
 		}
 	}
 

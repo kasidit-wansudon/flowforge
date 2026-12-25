@@ -13,7 +13,6 @@ build/
 
 # Go
 vendor/
-go.sum
 
 # Test
 *.test
@@ -53,5 +52,8 @@ logs/
 tmp/
 .tmp/
 
-# Generated protobuf
-proto/*.pb.go
+# Database
+data/
+
+# Keep the lock file even where a global ignore file hides it
+!package-lock.json

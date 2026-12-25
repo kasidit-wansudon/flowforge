@@ -6,8 +6,16 @@ import { useRuns } from '../../hooks/useRuns';
 import DAGViewer from '../../components/dag/DAGViewer';
 import StatusBadge from '../../components/common/StatusBadge';
 import Modal from '../../components/common/Modal';
-import { api } from '../../api/client';
-import type { Run } from '../../types';
+import { api, errorText } from '../../api/client';
+import { formatDuration } from '../../format';
+import { usedParams } from '../../workflow';
+import type { Run, TriggerDefinition } from '../../types';
+
+function describeTrigger(t: TriggerDefinition): string {
+  if (t.type === 'cron') return `Schedule: ${t.config?.schedule}`;
+  if (t.type === 'webhook') return `Webhook: POST ${window.location.origin}/hooks/${String(t.config?.path).replace(/^\/|\/$/g, '')}`;
+  return 'Started by hand';
+}
 
 const WorkflowDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -18,19 +26,45 @@ const WorkflowDetail: React.FC = () => {
   const [triggering, setTriggering] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
+  const [params, setParams] = useState('{}');
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const openTrigger = () => {
+    const names = workflow?.definition ? usedParams(workflow.definition) : [];
+    setParams(JSON.stringify(Object.fromEntries(names.map((n) => [n, ''])), null, 2));
+    setActionError(null);
+    setTriggerModalOpen(true);
+  };
+
   const handleTrigger = useCallback(async () => {
     if (!id) return;
     setTriggering(true);
     try {
-      const result = await api.workflow.trigger(id);
-      setTriggerModalOpen(false);
-      navigate(`/runs/${result.runId}`);
+      let values: Record<string, unknown>;
+      try {
+        values = JSON.parse(params);
+      } catch {
+        throw new Error('The parameters are not valid JSON');
+      }
+      const result = await api.workflow.trigger(id, values);
+      navigate(`/runs/${result.run_id}`);
     } catch (err) {
-      console.error('Failed to trigger workflow:', err);
+      setActionError(errorText(err));
     } finally {
       setTriggering(false);
     }
-  }, [id, navigate]);
+  }, [id, navigate, params]);
+
+  const handleStatus = async () => {
+    if (!workflow) return;
+    setActionError(null);
+    try {
+      await api.workflow.setStatus(workflow.id, workflow.status === 'active' ? 'inactive' : 'active');
+      refetch();
+    } catch (err) {
+      setActionError(errorText(err));
+    }
+  };
 
   const handleDelete = useCallback(async () => {
     if (!id) return;
@@ -38,7 +72,8 @@ const WorkflowDetail: React.FC = () => {
       await api.workflow.delete(id);
       navigate('/workflows');
     } catch (err) {
-      console.error('Failed to delete workflow:', err);
+      setActionError(errorText(err));
+      setDeleteModalOpen(false);
     }
   }, [id, navigate]);
 
@@ -68,7 +103,7 @@ const WorkflowDetail: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold text-slate-900">{workflow.name}</h1>
@@ -81,21 +116,21 @@ const WorkflowDetail: React.FC = () => {
             <p className="mt-2 text-sm text-slate-500">{workflow.description}</p>
           )}
           <div className="mt-2 flex items-center gap-4 text-xs text-slate-400">
-            <span>Created {format(new Date(workflow.createdAt), 'MMM d, yyyy')}</span>
-            <span>Updated {formatDistanceToNow(new Date(workflow.updatedAt), { addSuffix: true })}</span>
-            <span>{workflow.taskCount} tasks</span>
+            <span>Created {format(new Date(workflow.created_at), 'MMM d, yyyy')}</span>
+            <span>Updated {formatDistanceToNow(new Date(workflow.updated_at), { addSuffix: true })}</span>
+            <span>{workflow.task_count} tasks</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setTriggerModalOpen(true)}
+            onClick={openTrigger}
             className="btn-primary"
           >
             <svg className="mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
             </svg>
-            Trigger Run
+            Start
           </button>
           <button
             onClick={() => navigate(`/workflows/${id}/edit`)}
@@ -106,7 +141,11 @@ const WorkflowDetail: React.FC = () => {
             </svg>
             Edit
           </button>
+          <button onClick={handleStatus} className="btn-secondary">
+            {workflow.status === 'active' ? 'Deactivate' : 'Activate'}
+          </button>
           <button
+            aria-label="Delete workflow"
             onClick={() => setDeleteModalOpen(true)}
             className="btn-ghost text-red-600 hover:bg-red-50"
           >
@@ -116,6 +155,10 @@ const WorkflowDetail: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {actionError && !triggerModalOpen && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{actionError}</div>
+      )}
 
       {/* DAG Viewer */}
       <div>
@@ -129,33 +172,19 @@ const WorkflowDetail: React.FC = () => {
         )}
       </div>
 
-      {/* Version History */}
+      {/* Triggers */}
       <div>
-        <h2 className="mb-3 text-lg font-semibold text-slate-900">Version History</h2>
-        <div className="card divide-y divide-slate-100">
-          <div className="flex items-center justify-between px-4 py-3">
-            <div className="flex items-center gap-3">
-              <span className="rounded-full bg-forge-100 px-2 py-0.5 text-xs font-medium text-forge-700">
-                v{workflow.version}
-              </span>
-              <span className="text-sm text-slate-700">Current version</span>
-            </div>
-            <span className="text-xs text-slate-400">
-              {format(new Date(workflow.updatedAt), 'MMM d, yyyy HH:mm')}
-            </span>
-          </div>
-          {workflow.version > 1 &&
-            Array.from({ length: Math.min(workflow.version - 1, 4) }, (_, i) => (
-              <div key={i} className="flex items-center justify-between px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                    v{workflow.version - i - 1}
-                  </span>
-                  <span className="text-sm text-slate-500">Previous version</span>
-                </div>
-                <span className="text-xs text-slate-400">--</span>
-              </div>
-            ))}
+        <h2 className="mb-3 text-lg font-semibold text-slate-900">Triggers</h2>
+        <div className="card divide-y divide-slate-100 text-sm text-slate-700">
+          {workflow.definition?.triggers?.map((t, i) => (
+            <p key={i} className="break-all px-4 py-3">
+              {describeTrigger(t)}
+            </p>
+          ))}
+          {!workflow.definition?.triggers?.length && <p className="px-4 py-3 text-slate-500">None, this workflow is started by hand.</p>}
+          {workflow.status === 'inactive' && (
+            <p className="px-4 py-3 text-amber-700">Triggers are switched off. The workflow can still be started by hand.</p>
+          )}
         </div>
       </div>
 
@@ -164,7 +193,7 @@ const WorkflowDetail: React.FC = () => {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-slate-900">Recent Runs</h2>
           <button
-            onClick={() => navigate(`/runs?workflowId=${id}`)}
+            onClick={() => navigate(`/runs?workflow_id=${id}`)}
             className="text-sm text-forge-600 hover:text-forge-700"
           >
             View all runs
@@ -180,7 +209,7 @@ const WorkflowDetail: React.FC = () => {
           </div>
         ) : runs.length === 0 ? (
           <div className="card flex items-center justify-center py-8">
-            <p className="text-sm text-slate-500">No runs yet. Trigger a run to get started.</p>
+            <p className="text-sm text-slate-500">No runs yet.</p>
           </div>
         ) : (
           <div className="card divide-y divide-slate-100">
@@ -193,16 +222,16 @@ const WorkflowDetail: React.FC = () => {
                 <div className="flex items-center gap-3">
                   <StatusBadge status={run.status} size="sm" />
                   <span className="font-mono text-xs text-slate-500">{run.id.slice(0, 8)}</span>
-                  <span className="text-xs text-slate-400">{run.triggerType}</span>
+                  <span className="text-xs text-slate-400">{run.trigger}</span>
                 </div>
                 <div className="flex items-center gap-4">
-                  {run.completedAt && run.startedAt && (
+                  {run.ended_at && run.started_at && (
                     <span className="text-xs text-slate-400">
-                      {((new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime()) / 1000).toFixed(1)}s
+                      {formatDuration(run.started_at, run.ended_at)}
                     </span>
                   )}
                   <span className="text-xs text-slate-400">
-                    {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
+                    {formatDistanceToNow(new Date(run.started_at), { addSuffix: true })}
                   </span>
                 </div>
               </button>
@@ -215,22 +244,28 @@ const WorkflowDetail: React.FC = () => {
       <Modal
         open={triggerModalOpen}
         onClose={() => setTriggerModalOpen(false)}
-        title="Trigger Workflow Run"
+        title="Start a run"
         footer={
           <>
             <button onClick={() => setTriggerModalOpen(false)} className="btn-secondary">
               Cancel
             </button>
             <button onClick={handleTrigger} disabled={triggering} className="btn-primary">
-              {triggering ? 'Triggering...' : 'Trigger Run'}
+              {triggering ? 'Starting' : 'Start'}
             </button>
           </>
         }
       >
-        <p className="text-sm text-slate-600">
-          This will start a new run of <strong>{workflow.name}</strong> (v{workflow.version}).
-          The run will execute all {workflow.taskCount} tasks in the defined order.
-        </p>
+        <label className="block text-sm font-medium text-slate-700">
+          Parameters (JSON)
+          <textarea
+            className="input mt-1 h-40 font-mono text-xs"
+            value={params}
+            onChange={(e) => setParams(e.target.value)}
+            spellCheck={false}
+          />
+        </label>
+        {actionError && <p className="mt-2 text-sm text-red-700">{actionError}</p>}
       </Modal>
 
       {/* Delete Modal */}
@@ -251,7 +286,7 @@ const WorkflowDetail: React.FC = () => {
       >
         <p className="text-sm text-slate-600">
           Are you sure you want to delete <strong>{workflow.name}</strong>?
-          This action cannot be undone. All associated run history will be preserved.
+          This action cannot be undone. Its runs stay in the list.
         </p>
       </Modal>
     </div>

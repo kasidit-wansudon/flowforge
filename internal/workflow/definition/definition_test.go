@@ -332,12 +332,11 @@ func TestValidateTriggerTypes(t *testing.T) {
 	}{
 		{"valid cron", TriggerDefinition{Type: "cron", Config: map[string]any{"schedule": "* * * * *"}}, false},
 		{"valid webhook", TriggerDefinition{Type: "webhook", Config: map[string]any{"path": "/hook"}}, false},
-		{"valid event", TriggerDefinition{Type: "event", Config: map[string]any{"pattern": "user.*"}}, false},
+		{"event is not supported", TriggerDefinition{Type: "event", Config: map[string]any{"pattern": "user.*"}}, true},
 		{"valid manual", TriggerDefinition{Type: "manual"}, false},
 		{"invalid type", TriggerDefinition{Type: "invalid"}, true},
 		{"cron missing schedule", TriggerDefinition{Type: "cron", Config: map[string]any{}}, true},
 		{"webhook missing path", TriggerDefinition{Type: "webhook", Config: map[string]any{}}, true},
-		{"event missing pattern", TriggerDefinition{Type: "event", Config: map[string]any{}}, true},
 	}
 
 	for _, tt := range tests {
@@ -569,8 +568,8 @@ func TestValidWorkflowWithDependencies(t *testing.T) {
 		Version: 1,
 		Tasks: []TaskDefinition{
 			{ID: "fetch", Name: "Fetch Data", Type: "http"},
-			{ID: "transform", Name: "Transform", Type: "transform", DependsOn: []string{"fetch"}},
-			{ID: "notify", Name: "Notify", Type: "notify", DependsOn: []string{"transform"}},
+			{ID: "transform", Name: "Transform", Type: "script", DependsOn: []string{"fetch"}},
+			{ID: "notify", Name: "Notify", Type: "http", DependsOn: []string{"transform"}},
 		},
 	}
 
@@ -580,7 +579,7 @@ func TestValidWorkflowWithDependencies(t *testing.T) {
 }
 
 func TestAllValidTaskTypes(t *testing.T) {
-	types := []string{"http", "script", "condition", "parallel", "delay", "plugin", "approval", "notify", "transform", "subflow"}
+	types := []string{"http", "script", "condition", "delay"}
 	for _, typ := range types {
 		def := &WorkflowDefinition{
 			ID:      "wf-" + typ,
@@ -593,5 +592,28 @@ func TestAllValidTaskTypes(t *testing.T) {
 		if err := Validate(def); err != nil {
 			t.Errorf("Validate() failed for valid task type %q: %v", typ, err)
 		}
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	def, err := Parse([]byte("name: Daily Report!\ntasks:\n  - id: fetch\n    type: http\n"), "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def.Normalize()
+	if def.ID != "daily-report" || def.Version != 1 || def.Tasks[0].Name != "fetch" {
+		t.Errorf("got ID %q, version %d, task name %q", def.ID, def.Version, def.Tasks[0].Name)
+	}
+	if err := Validate(def); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestParseRejectsUnknownFields(t *testing.T) {
+	if _, err := Parse([]byte("name: x\ntasks:\n  - id: a\n    dependson: [b]\n"), "yaml"); err == nil {
+		t.Error("misspelled YAML field accepted")
+	}
+	if _, err := Parse([]byte(`{"name":"x","taskz":[]}`), "json"); err == nil {
+		t.Error("misspelled JSON field accepted")
 	}
 }

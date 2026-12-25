@@ -416,6 +416,7 @@ func TestEvaluateTruthyCheck(t *testing.T) {
 		{"truthy bool true", "enabled", map[string]interface{}{"enabled": true}, true},
 		{"falsy bool false", "enabled", map[string]interface{}{"enabled": false}, false},
 		{"truthy non-empty string", "name", map[string]interface{}{"name": "hello"}, true},
+		{"missing nested field is false", "params.approved", map[string]interface{}{"params": map[string]interface{}{}}, false},
 		{"falsy empty string", "name", map[string]interface{}{"name": ""}, false},
 	}
 

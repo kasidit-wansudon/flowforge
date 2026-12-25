@@ -188,6 +188,25 @@ tasks:
 	}
 }
 
+// A task must not run when something before it failed, even if the failure is several
+// tasks away and another way to it is fine.
+func TestFailureReachesTasksThatJoinWithOthers(t *testing.T) {
+	e := newEnv(t, Options{})
+	id := e.start(`
+name: deploy
+tasks:
+  - {id: build, type: script, config: {script: exit 1}}
+  - {id: test, type: script, depends_on: [build], config: {script: "true"}}
+  - {id: lint, type: script, config: {script: "true"}}
+  - {id: package, type: script, depends_on: [test, lint], config: {script: "true"}}
+  - {id: deploy, type: script, depends_on: [lint, package], config: {script: "true"}}
+`, nil)
+	run, tasks := e.result(id)
+	if got := statuses(tasks, "build", "test", "lint", "package", "deploy"); got != "failed skipped success skipped skipped" || run.Status != store.StatusFailed {
+		t.Errorf("%s, run %s\n%s", got, run.Status, e.logs(id))
+	}
+}
+
 func TestBranches(t *testing.T) {
 	const yaml = `
 name: branch

@@ -38,7 +38,7 @@ A task starts as soon as all tasks in `depends_on` have ended. Tasks that are re
 | a task fails                                | everything after it is skipped, other branches go on, the run fails |
 | a `condition` is false                      | the task is skipped, the run does not fail             |
 | all tasks before a task were skipped        | it is skipped too                                      |
-| some were skipped, the others succeeded     | it runs; this is how branches join again               |
+| some were skipped by a condition or a branch, the others succeeded | it runs; this is how branches join again |
 
 ### http
 

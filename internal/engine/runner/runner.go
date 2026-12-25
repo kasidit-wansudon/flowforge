@@ -166,6 +166,7 @@ type execution struct {
 	scope  *scope
 	status map[string]store.Status
 	off    map[string]bool // tasks on the branch that a condition did not take
+	broken map[string]bool // skipped tasks that a failed one comes before
 }
 
 type result struct {
@@ -186,6 +187,7 @@ func (r *Runner) execute(ctx context.Context, run *store.Run) {
 		},
 		status: make(map[string]store.Status, len(def.Tasks)),
 		off:    map[string]bool{},
+		broken: map[string]bool{},
 	}
 	for _, t := range def.Tasks {
 		e.status[t.ID] = store.StatusPending
@@ -264,8 +266,13 @@ func (e *execution) ready(t definition.TaskDefinition) (ready bool, skip string)
 		case store.StatusSuccess:
 			succeeded = true
 		case store.StatusSkipped:
+			if e.broken[dep] {
+				skip = "a task before " + dep + " did not succeed"
+				e.broken[t.ID] = true
+			}
 		default:
 			skip = "task " + dep + " did not succeed"
+			e.broken[t.ID] = true
 		}
 	}
 	if skip == "" && !succeeded {

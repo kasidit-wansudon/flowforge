@@ -1,9 +1,12 @@
 package runner
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -116,13 +119,68 @@ func asText(value any) string {
 	return string(data)
 }
 
+// minSecretLine is the length from which a line of a secret is hidden on its own.
+// Shorter ones, like the braces of a JSON file, are common in other texts.
+const minSecretLine = 8
+
 // mask removes the secrets that were used from a text that will be stored.
 func (s *scope) mask(text string) string {
-	for secret := range s.used {
-		text = strings.ReplaceAll(text, secret, "***")
+	if len(s.used) == 0 {
+		return text
+	}
+	hidden := map[string]bool{}
+	hide := func(secret string) {
+		if secret == "" {
+			return
+		}
+		hidden[secret] = true
 		if quoted, err := json.Marshal(secret); err == nil {
-			text = strings.ReplaceAll(text, string(quoted[1:len(quoted)-1]), "***")
+			hidden[string(quoted[1:len(quoted)-1])] = true
 		}
 	}
+	for secret := range s.used {
+		hide(secret)
+		hide(strings.TrimSpace(secret)) // the end of an output is trimmed too
+		if lines := strings.Split(secret, "\n"); len(lines) > 1 {
+			for _, line := range lines {
+				if line = strings.TrimSpace(line); len(line) >= minSecretLine {
+					hide(line)
+				}
+			}
+		}
+	}
+	// Longest first: a secret can be the beginning of another one.
+	list := slices.SortedFunc(maps.Keys(hidden), func(a, b string) int {
+		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
+	})
+	for _, secret := range list {
+		text = strings.ReplaceAll(text, secret, "***")
+	}
 	return text
+}
+
+// maskValue does the same in a decoded JSON value. A number that holds a secret
+// becomes a text.
+func (s *scope) maskValue(value any) any {
+	switch v := value.(type) {
+	case string:
+		return s.mask(v)
+	case json.Number:
+		if masked := s.mask(v.String()); masked != v.String() {
+			return masked
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			out[s.mask(k)] = s.maskValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = s.maskValue(item)
+		}
+		return out
+	}
+	return value
 }

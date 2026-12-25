@@ -347,7 +347,7 @@ func (e *execution) start(ctx context.Context, t definition.TaskDefinition, resu
 		}
 
 		log := func(level, message string) { e.write(level, t.ID, secrets.mask(message)) }
-		ctx := context.WithValue(ctx, callKey{}, &call{log: log, inputs: inputs})
+		ctx := context.WithValue(ctx, callKey{}, &call{log: log, mask: secrets.mask, inputs: inputs})
 		policy := retryPolicy(t.Retry)
 		for {
 			log("info", fmt.Sprintf("started, attempt %d", res.tries+1))
@@ -420,7 +420,7 @@ func (e *execution) finish(ctx context.Context, res result) {
 			var value any
 			_ = exactjson.Unmarshal(data, &value)
 			e.scope.tasks[t.ID] = value
-			t.Output = json.RawMessage(e.scope.mask(string(data)))
+			t.Output, _ = json.Marshal(e.scope.maskValue(value))
 		}
 	}
 

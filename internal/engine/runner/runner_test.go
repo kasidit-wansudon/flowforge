@@ -363,6 +363,49 @@ tasks:
 	}
 }
 
+func TestSecretsInOtherForms(t *testing.T) {
+	secrets := map[string]string{
+		"KEY":  "-----BEGIN KEY-----\nshort\nSECRETLINE\n-----END KEY-----\n",
+		"USER": "shop", "PASS": "shop-hunter7", "PIN": "4711",
+	}
+	e := newEnv(t, Options{Secrets: func(name string) (string, bool) { v, ok := secrets[name]; return v, ok }})
+	id := e.start(`
+name: forms
+tasks:
+  - {id: key, type: script, config: {env: {K: "${secrets.KEY}"}, script: 'printf %s "$K"; echo "$K" | sed -n 3p >&2'}}
+  - {id: login, type: script, config: {env: {U: "${secrets.USER}", P: "${secrets.PASS}"}, script: 'echo "$U / $P"'}}
+  - {id: number, type: script, config: {env: {PIN: "${secrets.PIN}"}, script: 'echo "{\"ok\": true, \"n\": 12, \"chat\": {\"id\": $PIN, \"$PIN\": [$PIN]}}"'}}
+  - {id: use, type: script, depends_on: [number], config: {env: {ID: "${tasks.number.json.chat.id}", PIN: "${secrets.PIN}"}, script: 'test "$ID" = "$PIN"'}}
+  - {id: end, type: script, depends_on: [key, login, use], config: {script: "true"}}
+`, nil)
+	run, tasks := e.result(id)
+	if run.Status != store.StatusSuccess {
+		t.Fatalf("%s\n%s", run.Error, e.logs(id))
+	}
+	if _, err := json.Marshal(run); err != nil { // *** in the place of a number is no JSON
+		t.Fatal(err)
+	}
+	all := e.logs(id)
+	for _, task := range run.Tasks {
+		all += string(task.Output) + "\n"
+	}
+	for _, part := range []string{"short", "SECRETLINE", "END KEY", "shop", "hunter7", "4711"} {
+		if strings.Contains(all, part) {
+			t.Errorf("%q was stored:\n%s", part, all)
+		}
+	}
+	if output := string(tasks["number"].Output); !strings.Contains(output, `"json":{"chat":{"***":["***"],"id":"***"},"n":12,"ok":true}`) {
+		t.Errorf("output: %s", output)
+	}
+
+	many := &scope{used: map[string]bool{"shop": true, "shop-hunter7": true}}
+	for range 50 { // the order of a map changes
+		if got := many.mask("shop / shop-hunter7"); got != "*** / ***" {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestPrepareRejects(t *testing.T) {
 	for name, task := range map[string]string{
 		"reference in a script":   `{id: a, type: script, config: {script: "echo ${params.name}"}}`,

@@ -16,6 +16,7 @@ import (
 // call is what a handler knows about the task it runs.
 type call struct {
 	log    func(level, message string)
+	mask   func(text string) string
 	inputs map[string]any // for expressions
 }
 
@@ -71,10 +72,11 @@ func runScript(ctx context.Context, config map[string]any) (any, error) {
 		return nil, err
 	}
 	c := callFrom(ctx)
-	for _, line := range lines(res.Stdout) {
+	// Masked before it is split: a secret can have several lines.
+	for _, line := range lines(c.mask(res.Stdout)) {
 		c.log("info", line)
 	}
-	for _, line := range lines(res.Stderr) {
+	for _, line := range lines(c.mask(res.Stderr)) {
 		c.log("warn", line)
 	}
 	output := map[string]any{"exit_code": res.ExitCode, "stdout": strings.TrimRight(res.Stdout, "\n"), "stderr": strings.TrimRight(res.Stderr, "\n")}

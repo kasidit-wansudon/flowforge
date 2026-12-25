@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -177,6 +178,52 @@ func TestWorkflowLifecycle(t *testing.T) {
 	}
 	if status := c.do("GET", "/api/v1/runs/"+run.ID, "", "", nil); status != 200 {
 		t.Errorf("runs of a deleted workflow must stay: %d", status)
+	}
+}
+
+func TestChangesAtTheSameTime(t *testing.T) {
+	c := newClient(t, "")
+	const n = 20
+	each := func(request func(i int) int) map[int]int {
+		answers := make(chan int, n)
+		for i := range n {
+			go func() { answers <- request(i) }()
+		}
+		count := map[int]int{}
+		for range n {
+			count[<-answers]++
+		}
+		return count
+	}
+	named := func(i int) string { return strings.Replace(hello, "name: Hello", fmt.Sprintf("name: Hello %d", i), 1) }
+
+	if got := each(func(i int) int { return c.do("POST", "/api/v1/workflows", "application/yaml", named(i), nil) }); got[201] != 1 || got[400] != n-1 {
+		t.Errorf("workflows with one webhook address: %v", got)
+	}
+	var list struct{ Data []store.Workflow }
+	c.do("GET", "/api/v1/workflows", "", "", &list)
+	path := "/api/v1/workflows/" + list.Data[0].ID
+
+	versions := make([]store.Workflow, n)
+	if got := each(func(i int) int { return c.do("PUT", path, "application/yaml", named(i), &versions[i]) }); got[200] != n {
+		t.Errorf("updates: %v", got)
+	}
+	seen := map[int]bool{}
+	for _, v := range versions {
+		seen[v.Definition.Version] = true
+	}
+	wf, err := c.db.Workflow(list.Data[0].ID)
+	if err != nil || len(seen) != n || wf.Version != n+1 {
+		t.Errorf("%d versions for %d updates, now %+v, %v", len(seen), n, wf, err)
+	}
+
+	// Two people who have opened the same version: only the first can save.
+	base := []string{"If-Match", fmt.Sprint(n + 1)}
+	if got := each(func(i int) int { return c.do("PUT", path, "application/yaml", named(i), nil, base...) }); got[200] != 1 || got[412] != n-1 {
+		t.Errorf("updates of one version: %v", got)
+	}
+	if got := c.do("PUT", path, "application/yaml", named(1), nil, "If-Match", "x"); got != 400 {
+		t.Errorf("If-Match: x: %d", got)
 	}
 }
 

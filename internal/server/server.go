@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kasidit-wansudon/flowforge/internal/engine/runner"
@@ -37,6 +38,10 @@ type Server struct {
 	token    string
 	uiDir    string
 	version  string
+
+	// changing holds the store and the triggers together: without it two requests at
+	// the same time could take the same webhook address.
+	changing sync.Mutex
 }
 
 // Options configures a Server.
@@ -199,9 +204,6 @@ func (s *Server) readDefinition(w http.ResponseWriter, r *http.Request, id strin
 		def.Version = 0 // counted by the store
 		err = runner.Prepare(def)
 	}
-	if err == nil {
-		err = s.triggers.Check(def)
-	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return nil
@@ -214,6 +216,12 @@ func (s *Server) createWorkflow(w http.ResponseWriter, r *http.Request) {
 	if def == nil {
 		return
 	}
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	if err := s.triggers.Check(def); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	wf, err := s.store.CreateWorkflow(def)
 	if err == nil {
 		s.triggers.Set(wf.Definition)
@@ -221,12 +229,28 @@ func (s *Server) createWorkflow(w http.ResponseWriter, r *http.Request) {
 	replyOr(w, http.StatusCreated, wf, err)
 }
 
+// updateWorkflow replaces a definition. With If-Match: <version> it does not overwrite
+// what somebody else has saved after that version.
 func (s *Server) updateWorkflow(w http.ResponseWriter, r *http.Request) {
+	base := 0
+	if match := r.Header.Get("If-Match"); match != "" {
+		var err error
+		if base, err = strconv.Atoi(strings.Trim(match, `"`)); err != nil || base < 1 {
+			fail(w, http.StatusBadRequest, "If-Match must be the version that was changed, like 3")
+			return
+		}
+	}
 	def := s.readDefinition(w, r, r.PathValue("id"))
 	if def == nil {
 		return
 	}
-	wf, err := s.store.UpdateWorkflow(def)
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	if err := s.triggers.Check(def); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wf, err := s.store.UpdateWorkflow(def, base)
 	if err == nil && wf.Status == "active" {
 		s.triggers.Set(wf.Definition)
 	}
@@ -244,6 +268,8 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "status must be active or inactive")
 		return
 	}
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	wf, err := s.store.Workflow(r.PathValue("id"))
 	if err == nil && req.Status == "active" {
 		// Its webhook path may have been taken while it was inactive.
@@ -266,6 +292,8 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	err := s.store.DeleteWorkflow(r.PathValue("id"))
 	if err != nil {
 		replyOr(w, 0, nil, err)
@@ -427,6 +455,8 @@ func replyOr(w http.ResponseWriter, status int, v any, err error) {
 		fail(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrExists), errors.Is(err, runner.ErrNotRunning):
 		fail(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrChanged):
+		fail(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, runner.ErrStopping):
 		fail(w, http.StatusServiceUnavailable, err.Error())
 	default:

@@ -75,7 +75,7 @@ FLOWFORGE_TOKEN=$(openssl rand -hex 32) docker compose up --build
 
 ## API
 
-Send `Authorization: Bearer <token>` if a token is set. Errors are `{"error": "..."}`.
+Send `Authorization: Bearer <token>` if a token is set. Errors are `{"error": "..."}`. A `PUT` with the header `If-Match: 3` replaces only version 3 and is answered with 412 if somebody has saved another one; without the header it always replaces.
 
 | Method and path                         |                                                        |
 |-----------------------------------------|--------------------------------------------------------|

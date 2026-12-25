@@ -21,6 +21,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrExists is returned when a workflow with the ID exists already.
 	ErrExists = errors.New("a workflow with this ID exists already")
+	// ErrChanged is returned when an update is based on an old version.
+	ErrChanged = errors.New("somebody else has changed this workflow in the meantime")
 	// ErrInUse is returned when another process has opened the database.
 	ErrInUse = errors.New("the database is used by another FlowForge server")
 )
@@ -225,20 +227,35 @@ func (s *Store) CreateWorkflow(def *definition.WorkflowDefinition) (*Workflow, e
 	return s.Workflow(def.ID)
 }
 
-// UpdateWorkflow replaces the definition of a workflow and counts its version up.
-func (s *Store) UpdateWorkflow(def *definition.WorkflowDefinition) (*Workflow, error) {
-	current, err := s.Workflow(def.ID)
+// UpdateWorkflow replaces the definition of a workflow and counts its version up. With
+// a base other than 0 it does so only if that is still the current version.
+func (s *Store) UpdateWorkflow(def *definition.WorkflowDefinition, base int) (*Workflow, error) {
+	// One transaction, so that no version is given out twice.
+	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	def.Version = current.Version + 1
+	defer func() { _ = tx.Rollback() }()
+	var current int
+	if err := tx.QueryRow(`SELECT version FROM workflows WHERE id = ?`, def.ID).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	if base != 0 && base != current {
+		return nil, fmt.Errorf("%w: version %d is stored, yours is based on version %d", ErrChanged, current, base)
+	}
+	def.Version = current + 1
 	data, err := json.Marshal(def)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(`UPDATE workflows SET name = ?, description = ?, version = ?, task_count = ?,
+	if _, err := tx.Exec(`UPDATE workflows SET name = ?, description = ?, version = ?, task_count = ?,
 		updated_at = ?, definition = ? WHERE id = ?`,
 		def.Name, def.Description, def.Version, len(def.Tasks), now(), string(data), def.ID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.Workflow(def.ID)

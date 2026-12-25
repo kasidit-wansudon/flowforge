@@ -3,6 +3,7 @@ package definition
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -77,8 +78,14 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	switch val := v.(type) {
+	case nil:
+		d.Duration = 0
+		return nil
 	case float64:
-		d.Duration = time.Duration(int64(val))
+		if val != 0 {
+			return fmt.Errorf("invalid duration %v: it needs a unit, like \"30s\"", val)
+		}
+		d.Duration = 0
 		return nil
 	case string:
 		if val == "" {
@@ -144,6 +151,20 @@ func Parse(data []byte, format string) (*WorkflowDefinition, error) {
 		if err := dec.Decode(def); err != nil {
 			return nil, fmt.Errorf("failed to parse YAML workflow definition: %w", err)
 		}
+		// The same text again for the values: they must have a form in JSON, in which
+		// they are stored and sent.
+		var doc yaml.Node
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			return nil, fmt.Errorf("failed to parse YAML workflow definition: %w", err)
+		}
+		keepText(&doc)
+		*def = WorkflowDefinition{}
+		if err := doc.Decode(def); err != nil {
+			return nil, fmt.Errorf("failed to parse YAML workflow definition: %w", err)
+		}
+		if _, err := json.Marshal(def); err != nil {
+			return nil, fmt.Errorf("the workflow has a value that JSON does not know: %w", err)
+		}
 	case "json":
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
@@ -158,6 +179,20 @@ func Parse(data []byte, format string) (*WorkflowDefinition, error) {
 	return def, nil
 }
 
+// keepText turns what YAML knows and JSON does not back into the text that was written:
+// dates, and names of fields like 1 or true.
+func keepText(n *yaml.Node) {
+	if n.Tag == "!!timestamp" {
+		n.Tag = "!!str"
+	}
+	for i, item := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 && item.Kind == yaml.ScalarNode && item.Tag != "!!merge" {
+			item.Tag = "!!str"
+		}
+		keepText(item)
+	}
+}
+
 var notInID = regexp.MustCompile(`[^a-z0-9]+`)
 
 // Normalize fills in what may be left out of a file: the ID (from the name), the
@@ -165,6 +200,9 @@ var notInID = regexp.MustCompile(`[^a-z0-9]+`)
 func (d *WorkflowDefinition) Normalize() {
 	if d.ID == "" {
 		d.ID = strings.Trim(notInID.ReplaceAllString(strings.ToLower(d.Name), "-"), "-")
+		if d.ID == "" && d.Name != "" { // a name in Thai, for example
+			d.ID = fmt.Sprintf("workflow-%x", sha256.Sum256([]byte(d.Name)))[:len("workflow-")+8]
+		}
 	}
 	if d.Version == 0 {
 		d.Version = 1

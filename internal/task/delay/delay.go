@@ -55,6 +55,11 @@ func (c *DelayConfig) UnmarshalJSON(data []byte) error {
 			"2006-01-02T15:04:05",
 			"2006-01-02 15:04:05",
 			"2006-01-02",
+			// other forms that YAML knows
+			"2006-1-2T15:4:5.999999999Z07:00",
+			"2006-1-2t15:4:5.999999999Z07:00",
+			"2006-1-2 15:4:5.999999999",
+			"2006-1-2",
 		}
 		var parsed bool
 		for _, format := range formats {

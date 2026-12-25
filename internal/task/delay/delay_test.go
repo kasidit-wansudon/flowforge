@@ -195,3 +195,14 @@ func TestParseConfig(t *testing.T) {
 		}
 	})
 }
+
+// These are dates in YAML too, and could be written before without quotes.
+func TestUntilInOtherForms(t *testing.T) {
+	want := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, text := range []string{"2030-1-2T3:4:5Z", "2030-01-02t03:04:05Z", "2030-1-2 3:4:5"} {
+		cfg, err := ParseConfig(map[string]any{"until": text})
+		if err != nil || !cfg.Until.Equal(want) {
+			t.Errorf("%s: %v %v", text, cfg.Until, err)
+		}
+	}
+}

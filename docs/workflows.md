@@ -4,7 +4,7 @@ A workflow is a YAML file (JSON with the same fields works too). Unknown fields 
 
 ```yaml
 name: Report                 # required
-id: report                   # default: made from the name
+id: report                   # default: made from the name; letters, digits, - and _
 description: What it is for
 timeout: 10m                 # for the whole run, default: none
 triggers: []                 # see below

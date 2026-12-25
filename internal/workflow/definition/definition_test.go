@@ -2,6 +2,7 @@ package definition
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -515,14 +516,16 @@ func TestDurationJSONUnmarshalString(t *testing.T) {
 	}
 }
 
+// 30 could be meant as seconds and used to be 30 nanoseconds.
 func TestDurationJSONUnmarshalNumber(t *testing.T) {
 	var d Duration
-	err := json.Unmarshal([]byte(`1000000000`), &d) // 1 second in nanoseconds
-	if err != nil {
-		t.Fatalf("json.Unmarshal() error: %v", err)
+	if err := json.Unmarshal([]byte(`30`), &d); err == nil || !strings.Contains(err.Error(), "unit") {
+		t.Errorf("30: %v %v", d, err)
 	}
-	if d.Duration != time.Second {
-		t.Errorf("Duration = %v, want 1s", d.Duration)
+	for _, none := range []string{`0`, `null`} {
+		if err := json.Unmarshal([]byte(none), &d); err != nil || d.Duration != 0 {
+			t.Errorf("%s: %v %v", none, d, err)
+		}
 	}
 }
 
@@ -615,5 +618,52 @@ func TestParseRejectsUnknownFields(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"name":"x","taskz":[]}`), "json"); err == nil {
 		t.Error("misspelled JSON field accepted")
+	}
+}
+
+func TestNameWithoutLatinLetters(t *testing.T) {
+	id := func(name string) string {
+		def := &WorkflowDefinition{Name: name}
+		def.Normalize()
+		return def.ID
+	}
+	report := id("รายงาน")
+	if !regexp.MustCompile(`^workflow-[0-9a-f]{8}$`).MatchString(report) {
+		t.Errorf("ID %q", report)
+	}
+	if report != id("รายงาน") || report == id("รายงานใหม่") {
+		t.Error("the ID must belong to the name")
+	}
+	if got := id(""); got != "" {
+		t.Errorf("without a name: %q", got)
+	}
+}
+
+func TestYAMLValuesHaveAFormInJSON(t *testing.T) {
+	def, err := Parse([]byte(`
+name: values
+tasks:
+  - id: a
+    type: http
+    config:
+      headers: {DAY: 2027-01-01}
+      body: &body {1: one, true: 2027-01-01T08:00:00Z, n: 12, list: [{2: two}]}
+  - {id: b, type: http, config: {body: {<<: *body, 1: uno}}}
+`), "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{
+		`{"body":{"1":"one","list":[{"2":"two"}],"n":12,"true":"2027-01-01T08:00:00Z"},"headers":{"DAY":"2027-01-01"}}`,
+		`{"body":{"1":"uno","list":[{"2":"two"}],"n":12,"true":"2027-01-01T08:00:00Z"}}`,
+	} {
+		if got, err := json.Marshal(def.Tasks[i].Config); err != nil || string(got) != want {
+			t.Errorf("%s %v", got, err)
+		}
+	}
+	for _, value := range []string{".nan", "{[1]: x}"} {
+		if _, err := Parse([]byte("name: x\ntasks: [{id: a, type: http, config: {body: {x: "+value+"}}}]"), "yaml"); err == nil {
+			t.Errorf("%s: accepted", value)
+		}
 	}
 }

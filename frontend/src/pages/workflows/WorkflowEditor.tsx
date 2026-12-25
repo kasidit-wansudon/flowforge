@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { api, errorText } from '../../api/client';
+import { api, ApiError, errorText } from '../../api/client';
 import DAGEditor from '../../components/dag/DAGEditor';
 import { useWorkflow } from '../../hooks/useWorkflows';
 import type { WorkflowDefinition } from '../../types';
@@ -53,19 +53,23 @@ const WorkflowEditor: React.FC = () => {
     setSaving(true);
     setError(null);
     try {
-      const yaml = text ?? toYaml(def);
-      const saved = id ? await api.workflow.update(id, yaml) : await api.workflow.create(yaml);
+      const content = text ?? def;
+      const saved = id && workflow ? await api.workflow.update(id, content, workflow.version) : await api.workflow.create(content);
       setChanged(false);
       navigate(`/workflows/${saved.id}`);
     } catch (e) {
-      setError(errorText(e));
+      const hint = e instanceof ApiError && e.status === 412 ? '. Keep your work with Download, then open the editor again.' : '';
+      setError(errorText(e) + hint);
     } finally {
       setSaving(false);
     }
   };
 
+  // The ID of a stored workflow cannot be changed, so it is not shown.
+  const yaml = () => toYaml(id ? { ...def, id: undefined } : def);
+
   const download = () => {
-    const url = URL.createObjectURL(new Blob([text ?? toYaml(def)], { type: 'application/yaml' }));
+    const url = URL.createObjectURL(new Blob([text ?? yaml()], { type: 'application/yaml' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `${def.name || 'workflow'}.yaml`;
@@ -107,7 +111,7 @@ const WorkflowEditor: React.FC = () => {
             <button className={tab(text === null)} aria-pressed={text === null} onClick={showDiagram}>
               Diagram
             </button>
-            <button className={tab(text !== null)} aria-pressed={text !== null} onClick={() => text === null && setText(toYaml(def))}>
+            <button className={tab(text !== null)} aria-pressed={text !== null} onClick={() => text === null && setText(yaml())}>
               YAML
             </button>
           </div>

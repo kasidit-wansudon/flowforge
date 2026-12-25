@@ -1,4 +1,4 @@
-import type { LogEntry, Page, Run, Stats, Workflow, WorkflowStatus } from '../types';
+import type { LogEntry, Page, Run, Stats, Workflow, WorkflowDefinition, WorkflowStatus } from '../types';
 
 const TOKEN_KEY = 'flowforge_token';
 
@@ -20,8 +20,12 @@ export class ApiError extends Error {
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
-async function request<T>(method: string, path: string, body?: { type: string; text: string }): Promise<T> {
-  const headers: Record<string, string> = {};
+async function request<T>(
+  method: string,
+  path: string,
+  body?: { type: string; text: string },
+  headers: Record<string, string> = {},
+): Promise<T> {
   if (body) headers['Content-Type'] = body.type;
   if (getToken()) headers.Authorization = `Bearer ${getToken()}`;
 
@@ -40,7 +44,9 @@ async function request<T>(method: string, path: string, body?: { type: string; t
 }
 
 const json = (value: unknown) => ({ type: 'application/json', text: JSON.stringify(value) });
-const yaml = (text: string) => ({ type: 'application/yaml', text });
+
+/** A definition as an object, or the YAML text that somebody has written. */
+const definition = (def: WorkflowDefinition | string) => (typeof def === 'string' ? { type: 'application/yaml', text: def } : json(def));
 
 function query(params: Record<string, string | number | undefined>): string {
   const q = new URLSearchParams();
@@ -57,14 +63,17 @@ export const api = {
     list: (p: { page?: number; pageSize?: number; search?: string; status?: string }) =>
       request<Page<Workflow>>('GET', `/workflows${query({ page: p.page, page_size: p.pageSize, search: p.search, status: p.status })}`),
     get: (workflow: string) => request<Workflow>('GET', `/workflows/${id(workflow)}`),
-    /** Both take the definition as YAML text; the server checks it. */
-    create: (text: string) => request<Workflow>('POST', '/workflows', yaml(text)),
-    update: (workflow: string, text: string) => request<Workflow>('PUT', `/workflows/${id(workflow)}`, yaml(text)),
+    /** The server checks the definition. */
+    create: (def: WorkflowDefinition | string) => request<Workflow>('POST', '/workflows', definition(def)),
+    /** Fails with status 412 if version is not the current one any more. */
+    update: (workflow: string, def: WorkflowDefinition | string, version: number) =>
+      request<Workflow>('PUT', `/workflows/${id(workflow)}`, definition(def), { 'If-Match': String(version) }),
     setStatus: (workflow: string, status: WorkflowStatus) =>
       request<Workflow>('PUT', `/workflows/${id(workflow)}/status`, json({ status })),
     delete: (workflow: string) => request<void>('DELETE', `/workflows/${id(workflow)}`),
-    trigger: (workflow: string, params: Record<string, unknown>) =>
-      request<{ run_id: string }>('POST', `/workflows/${id(workflow)}/trigger`, json({ params })),
+    /** Takes the parameters as JSON text: reading it here would round long numbers. */
+    trigger: (workflow: string, params: string) =>
+      request<{ run_id: string }>('POST', `/workflows/${id(workflow)}/trigger`, { type: 'application/json', text: `{"params":${params}}` }),
   },
   run: {
     list: (p: { page?: number; pageSize?: number; workflowId?: string; status?: string }) =>

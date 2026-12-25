@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskDefinition } from './types';
-import { connect, createsCycle, disconnect, fromYaml, layout, newTask, removeTask, renameTask, toYaml, usedParams } from './workflow';
+import { connect, createsCycle, disconnect, fromYaml, layout, mapToText, newTask, removeTask, renameTask, textToMap, toYaml, usedParams } from './workflow';
 
 const tasks: TaskDefinition[] = [
   { id: 'fetch', type: 'http', config: { url: 'http://x' } },
@@ -19,9 +19,30 @@ describe('workflow', () => {
       timeout: '5m',
       tasks,
     };
-    const { id: _id, version: _version, ...content } = def;
+    const { version: _version, ...content } = def;
     expect(toYaml(def)).not.toContain('version');
     expect(fromYaml(toYaml(def))).toEqual(content);
+  });
+
+  it('writes texts that look like something else in quotes', () => {
+    const env = { DAY: '2027-01-01', NUM: '1_000', MODE: '0o755', BITS: '0B1', SIZE: '1e3', ANSWER: 'no', EMPTY: '', AGE: '5' };
+    const yaml = toYaml({ name: 'x', timeout: '30s', tasks: [{ id: 'a', type: 'script', config: { env } }] });
+    for (const [name, value] of Object.entries(env)) expect(yaml).toContain(`${name}: "${value}"`);
+    expect(yaml).toContain('timeout: 30s');
+    expect(fromYaml(yaml).tasks[0].config).toEqual({ env });
+  });
+
+  it('merges anchors like the server does', () => {
+    const def = fromYaml('name: x\ntasks:\n  - &a {id: a, type: delay, config: {duration: 1s}}\n  - {<<: *a, id: b, depends_on: [a]}');
+    expect(def.tasks[1]).toEqual({ id: 'b', type: 'delay', config: { duration: '1s' }, depends_on: ['a'] });
+  });
+
+  it('edits only maps whose values fit into one line', () => {
+    const map = { NAME: '${params.name}', URL: 'http://x: 1', EMPTY: '', END: 'a ' };
+    expect(textToMap(mapToText(map)!)).toEqual({ map, unread: [] });
+    expect(mapToText(undefined)).toBe('');
+    for (const value of ['one\ntwo', ' indented', { a: 1 }]) expect(mapToText({ NAME: 'ann', CERT: value })).toBeNull();
+    expect(textToMap('A: 1\n\nB')).toEqual({ map: { A: '1' }, unread: ['B'] });
   });
 
   it('explains YAML that is not a workflow', () => {

@@ -40,13 +40,12 @@ const WorkflowDetail: React.FC = () => {
     if (!id) return;
     setTriggering(true);
     try {
-      let values: Record<string, unknown>;
       try {
-        values = JSON.parse(params);
+        JSON.parse(params);
       } catch {
         throw new Error('The parameters are not valid JSON');
       }
-      const result = await api.workflow.trigger(id, values);
+      const result = await api.workflow.trigger(id, params);
       navigate(`/runs/${result.run_id}`);
     } catch (err) {
       setActionError(errorText(err));

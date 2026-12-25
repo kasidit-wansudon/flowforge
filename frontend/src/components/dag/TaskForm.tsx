@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { TaskDefinition } from '../../types';
+import { mapToText, textToMap } from '../../workflow';
 
 interface TaskFormProps {
   task: TaskDefinition;
@@ -17,33 +18,34 @@ const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode 
   </label>
 );
 
-/** Edits a map as lines of "name: value". */
+/** Edits a map as lines of "name: value", if all of it fits into such lines. */
 const MapField: React.FC<{ value: unknown; onChange: (v?: Record<string, string>) => void; placeholder: string }> = ({
   value,
   onChange,
   placeholder,
 }) => {
-  const [text, setText] = useState(() =>
-    Object.entries((value as Record<string, unknown>) ?? {})
-      .map(([k, v]) => `${k}: ${v}`)
-      .join('\n'),
-  );
+  const [text, setText] = useState(() => mapToText(value));
+  if (text === null) {
+    return <span className="mt-1 block font-normal text-slate-500">Some values do not fit into one line. Change them in the YAML view.</span>;
+  }
+  const { unread } = textToMap(text);
   return (
-    <textarea
-      className="input mt-1 h-20 font-mono text-xs"
-      spellCheck={false}
-      placeholder={placeholder}
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        const entries = e.target.value
-          .split('\n')
-          .map((line) => /^\s*([^:\s][^:]*):\s*(.*)$/.exec(line))
-          .filter((m) => m !== null)
-          .map((m) => [m[1].trim(), m[2]]);
-        onChange(entries.length ? Object.fromEntries(entries) : undefined);
-      }}
-    />
+    <>
+      <textarea
+        className="input mt-1 h-20 font-mono text-xs"
+        spellCheck={false}
+        placeholder={placeholder}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const { map } = textToMap(e.target.value);
+          onChange(Object.keys(map).length ? map : undefined);
+        }}
+      />
+      {unread.length > 0 && (
+        <span className="mt-1 block font-normal text-red-700">Not saved, write it as name: value: {unread.join(', ')}</span>
+      )}
+    </>
   );
 };
 

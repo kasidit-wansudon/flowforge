@@ -1,18 +1,31 @@
 // Functions on workflow definitions, used by the editor and the graph.
-import { parse, stringify } from 'yaml';
+import { Document, parse, visit } from 'yaml';
 import type { TaskDefinition, TaskType, WorkflowDefinition } from './types';
 
 export const emptyWorkflow: WorkflowDefinition = { name: '', tasks: [] };
 
-/** Writes a definition as YAML, without the fields that the server manages. */
+/** Texts that a YAML reader could take for a number, like 1_000 or 0o755. */
+const NUMBER_LIKE = /^[-+]?(0[box]|[\d_.]+(e|$))/i;
+
+/**
+ * Writes a definition as YAML, without the version, which the server counts. Texts that
+ * look like something else get quotes, also under the older rules (YAML 1.1) that the
+ * server and many other programs follow: 2027-01-01 is a date there.
+ */
 export function toYaml(def: WorkflowDefinition): string {
-  const { id: _id, version: _version, name, description, ...rest } = def;
-  return stringify({ name, description: description || undefined, ...rest }, { lineWidth: 0 });
+  const { id, version: _version, name, description, ...rest } = def;
+  const doc = new Document({ name, id, description: description || undefined, ...rest }, { version: '1.1' });
+  visit(doc, {
+    Scalar(_, node) {
+      if (typeof node.value === 'string' && NUMBER_LIKE.test(node.value)) node.type = 'QUOTE_DOUBLE';
+    },
+  });
+  return doc.toString({ lineWidth: 0 });
 }
 
 /** Reads YAML. The server checks the content; this only makes sure that it can be drawn. */
 export function fromYaml(text: string): WorkflowDefinition {
-  const def = parse(text) as WorkflowDefinition | null;
+  const def = parse(text, { merge: true }) as WorkflowDefinition | null;
   if (!def || typeof def !== 'object' || !Array.isArray(def.tasks)) {
     throw new Error('A workflow needs a list of tasks');
   }
@@ -98,6 +111,27 @@ export function renameTask(tasks: TaskDefinition[], from: string, to: string): T
     }
     return task;
   });
+}
+
+/** Reads lines of "name: value". unread holds the lines that are something else. */
+export function textToMap(text: string): { map: Record<string, string>; unread: string[] } {
+  const entries: [string, string][] = [];
+  const unread: string[] = [];
+  for (const line of text.split('\n')) {
+    const m = /^\s*([^:\s][^:]*):\s*(.*)$/.exec(line);
+    if (m) entries.push([m[1].trim(), m[2]]);
+    else if (line.trim()) unread.push(line.trim());
+  }
+  return { map: Object.fromEntries(entries), unread };
+}
+
+/** Writes a map as lines of "name: value", or gives null if reading them would change it. */
+export function mapToText(value: unknown): string | null {
+  const entries = Object.entries((value as Record<string, unknown>) ?? {});
+  const text = entries.map(([k, v]) => `${k}: ${v}`).join('\n');
+  const { map, unread } = textToMap(text);
+  const same = Object.keys(map).length === entries.length && entries.every(([k, v]) => typeof v !== 'object' && map[k] === String(v));
+  return same && !unread.length ? text : null;
 }
 
 /** Names of the parameters a workflow uses, to prefill the form that starts it. */

@@ -189,10 +189,10 @@ func (h *ScriptTaskHandler) validate(config *ScriptTaskConfig) error {
 		return fmt.Errorf("language is required")
 	}
 
-	lang := strings.ToLower(config.Language)
-	if _, ok := supportedLanguages[lang]; !ok {
-		return fmt.Errorf("unsupported language %q; supported: bash, sh, python3, python, node, nodejs", config.Language)
+	if err := CheckLanguage(config.Language); err != nil {
+		return err
 	}
+	lang := strings.ToLower(config.Language)
 
 	// Check allowed languages.
 	if len(h.AllowedLanguages) > 0 {
@@ -219,6 +219,14 @@ func (h *ScriptTaskHandler) validate(config *ScriptTaskConfig) error {
 		}
 	}
 
+	return nil
+}
+
+// CheckLanguage reports whether scripts can be written in a language.
+func CheckLanguage(name string) error {
+	if _, ok := supportedLanguages[strings.ToLower(name)]; !ok {
+		return fmt.Errorf("unsupported language %q; supported: bash, sh, python3, python, node, nodejs", name)
+	}
 	return nil
 }
 

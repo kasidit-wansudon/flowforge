@@ -73,13 +73,45 @@ func hookPath(t definition.TriggerDefinition) string {
 // Check validates the triggers of a definition and that their webhook addresses are
 // not used by another workflow.
 func (m *Manager) Check(def *definition.WorkflowDefinition) error {
+	if err := Validate(def); err != nil {
+		return err
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	for i, t := range def.Triggers {
+		if t.Type != "webhook" {
+			continue
+		}
+		path := hookPath(t)
+		if h, ok := m.hooks[path]; ok && h.def.ID != def.ID {
+			return pathUsed(i, path)
+		}
+	}
+	return nil
+}
+
+func pathUsed(i int, path string) error {
+	return fmt.Errorf("trigger[%d]: the webhook path %s is used already", i, path)
+}
+
+// checkSchedule refuses what the cron library cannot read. It panics when there is
+// nothing behind a time zone.
+func checkSchedule(spec string) error {
+	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
+		return fmt.Errorf("the schedule %q has a time zone but no times", spec)
+	}
+	_, err := cron.ParseStandard(spec)
+	return err
+}
+
+// Validate checks what can be known about the triggers of a definition without the
+// other workflows.
+func Validate(def *definition.WorkflowDefinition) error {
 	seen := map[string]bool{}
 	for i, t := range def.Triggers {
 		switch t.Type {
 		case "cron":
-			if _, err := cron.ParseStandard(text(t.Config, "schedule")); err != nil {
+			if err := checkSchedule(text(t.Config, "schedule")); err != nil {
 				return fmt.Errorf("trigger[%d]: %w", i, err)
 			}
 		case "webhook":
@@ -90,8 +122,8 @@ func (m *Manager) Check(def *definition.WorkflowDefinition) error {
 			if text(t.Config, "secret") == "" {
 				return fmt.Errorf("trigger[%d]: a webhook needs a secret, for example ${secrets.MY_HOOK}", i)
 			}
-			if h, ok := m.hooks[path]; seen[path] || (ok && h.def.ID != def.ID) {
-				return fmt.Errorf("trigger[%d]: the webhook path %s is used already", i, path)
+			if seen[path] {
+				return pathUsed(i, path)
 			}
 			seen[path] = true
 		}

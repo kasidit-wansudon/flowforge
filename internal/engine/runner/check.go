@@ -12,6 +12,7 @@ import (
 	httptask "github.com/kasidit-wansudon/flowforge/internal/task/http"
 	"github.com/kasidit-wansudon/flowforge/internal/task/script"
 	"github.com/kasidit-wansudon/flowforge/internal/workflow/definition"
+	"github.com/kasidit-wansudon/flowforge/internal/workflow/trigger"
 )
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
@@ -29,7 +30,18 @@ func Prepare(def *definition.WorkflowDefinition) error {
 		return fmt.Errorf("workflow timeout must not be negative")
 	}
 
+	if err := trigger.Validate(def); err != nil {
+		return err
+	}
+
 	graph, _ := definition.ToDAG(def)
+	if on := def.OnFailure; on != nil {
+		for _, id := range usedTasks(on.Webhook) {
+			if _, ok := graph.Nodes[id]; !ok {
+				return fmt.Errorf("on_failure.webhook uses the result of %q, there is no such task", id)
+			}
+		}
+	}
 	for _, t := range def.Tasks {
 		if !validID.MatchString(t.ID) {
 			return fmt.Errorf("task ID %q may contain only letters, digits, - and _", t.ID)
@@ -43,8 +55,81 @@ func Prepare(def *definition.WorkflowDefinition) error {
 		if err := checkConfig(t, graph); err != nil {
 			return fmt.Errorf("task %s: %w", t.ID, err)
 		}
+		if err := checkUsedTasks(t, graph); err != nil {
+			return fmt.Errorf("task %s: %w", t.ID, err)
+		}
 	}
 	return nil
+}
+
+// checkUsedTasks refuses references to results that do not exist yet when the task runs.
+func checkUsedTasks(t definition.TaskDefinition, graph *dag.DAG) error {
+	used := append(usedTasks(t.Config), fieldTasks(t.Condition)...)
+	if expression, ok := t.Config["expression"].(string); ok && t.Type == "condition" {
+		used = append(used, fieldTasks(reference.ReplaceAllString(expression, "x"))...)
+	}
+	for _, id := range used {
+		if _, ok := graph.Nodes[id]; !ok {
+			return fmt.Errorf("it uses the result of %q, there is no such task", id)
+		}
+		if !runsBefore(graph, id, t.ID) {
+			return fmt.Errorf("it uses the result of %q but does not wait for it: add it to depends_on", id)
+		}
+	}
+	return nil
+}
+
+// usedTasks returns the tasks in the references of a configuration value.
+func usedTasks(value any) (ids []string) {
+	switch v := value.(type) {
+	case string:
+		for _, m := range reference.FindAllStringSubmatch(v, -1) {
+			if m[1] == "tasks" {
+				id, _, _ := strings.Cut(m[2], ".")
+				ids = append(ids, id)
+			}
+		}
+	case map[string]any:
+		for _, item := range v {
+			ids = append(ids, usedTasks(item)...)
+		}
+	case []any:
+		for _, item := range v {
+			ids = append(ids, usedTasks(item)...)
+		}
+	}
+	return ids
+}
+
+// fieldTasks returns the tasks whose results an expression reads.
+func fieldTasks(expression string) (ids []string) {
+	for _, field := range condition.Fields(expression) {
+		if path, ok := strings.CutPrefix(field, "tasks."); ok {
+			id, _, _ := strings.Cut(path, ".")
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// runsBefore reports whether a task waits, directly or not, for another one.
+func runsBefore(graph *dag.DAG, id, task string) bool {
+	seen := map[string]bool{}
+	next := graph.Nodes[task].DependsOn
+	for len(next) > 0 {
+		var further []string
+		for _, dep := range next {
+			if dep == id {
+				return true
+			}
+			if !seen[dep] {
+				seen[dep] = true
+				further = append(further, graph.Nodes[dep].DependsOn...)
+			}
+		}
+		next = further
+	}
+	return false
 }
 
 func checkCondition(expression string) error {
@@ -69,8 +154,18 @@ func checkConfig(t definition.TaskDefinition, graph *dag.DAG) error {
 		if url, _ := t.Config["url"].(string); url == "" {
 			return fmt.Errorf("config.url is required")
 		}
-		_, err := httptask.ParseConfig(httpConfig(t.Config))
-		return err
+		cfg, err := httptask.ParseConfig(httpConfig(t.Config))
+		if err != nil {
+			return err
+		}
+		if !reference.MatchString(cfg.Method) {
+			if err := httptask.CheckMethod(cfg.Method); err != nil {
+				return err
+			}
+		}
+		if cfg.Auth != nil && !reference.MatchString(cfg.Auth.Type) {
+			return httptask.CheckAuth(cfg.Auth)
+		}
 
 	case "script":
 		text, _ := t.Config["script"].(string)
@@ -80,8 +175,13 @@ func checkConfig(t definition.TaskDefinition, graph *dag.DAG) error {
 		if m := reference.FindString(text); m != "" {
 			return fmt.Errorf("%s cannot be used inside a script, because its value could contain commands: put it in config.env and read the variable", m)
 		}
-		_, err := script.ParseConfig(t.Config)
-		return err
+		cfg, err := script.ParseConfig(t.Config)
+		if err != nil {
+			return err
+		}
+		if cfg.Language != "" && !reference.MatchString(cfg.Language) {
+			return script.CheckLanguage(cfg.Language)
+		}
 
 	case "condition":
 		cfg, err := condition.ParseConfig(t.Config)
@@ -106,6 +206,11 @@ func checkConfig(t definition.TaskDefinition, graph *dag.DAG) error {
 		}
 
 	case "delay":
+		for _, field := range []string{"duration", "until"} {
+			if text, _ := t.Config[field].(string); reference.MatchString(text) {
+				return nil // known only when the task runs, and checked then
+			}
+		}
 		cfg, err := delay.ParseConfig(t.Config)
 		if err != nil {
 			return err

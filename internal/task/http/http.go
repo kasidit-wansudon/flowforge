@@ -154,6 +154,17 @@ func validateConfig(config *HTTPTaskConfig) error {
 		return fmt.Errorf("method is required")
 	}
 
+	if err := CheckMethod(config.Method); err != nil {
+		return err
+	}
+	if config.Auth != nil {
+		return CheckAuth(config.Auth)
+	}
+	return nil
+}
+
+// CheckMethod reports whether requests can use a method.
+func CheckMethod(name string) error {
 	validMethods := map[string]bool{
 		http.MethodGet:    true,
 		http.MethodPost:   true,
@@ -162,22 +173,22 @@ func validateConfig(config *HTTPTaskConfig) error {
 		http.MethodPatch:  true,
 		http.MethodHead:   true,
 	}
-	method := strings.ToUpper(config.Method)
-	if !validMethods[method] {
-		return fmt.Errorf("unsupported HTTP method: %s", config.Method)
+	if !validMethods[strings.ToUpper(name)] {
+		return fmt.Errorf("unsupported HTTP method: %s", name)
 	}
+	return nil
+}
 
-	if config.Auth != nil {
-		validAuthTypes := map[string]bool{
-			"basic":  true,
-			"bearer": true,
-			"apikey": true,
-		}
-		if !validAuthTypes[strings.ToLower(config.Auth.Type)] {
-			return fmt.Errorf("unsupported auth type: %s", config.Auth.Type)
-		}
+// CheckAuth reports an unknown type of authentication.
+func CheckAuth(auth *AuthConfig) error {
+	validAuthTypes := map[string]bool{
+		"basic":  true,
+		"bearer": true,
+		"apikey": true,
 	}
-
+	if !validAuthTypes[strings.ToLower(auth.Type)] {
+		return fmt.Errorf("unsupported auth type: %s", auth.Type)
+	}
 	return nil
 }
 

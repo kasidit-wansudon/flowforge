@@ -275,6 +275,9 @@ func Validate(def *WorkflowDefinition) error {
 			if task.Retry.MaxRetries < 0 {
 				errs = append(errs, fmt.Sprintf("%s: max_retries must be >= 0", prefix))
 			}
+			if task.Retry.InitialDelay.Duration < 0 || task.Retry.MaxDelay.Duration < 0 {
+				errs = append(errs, fmt.Sprintf("%s: the delays of retry must be >= 0", prefix))
+			}
 			if task.Retry.Multiplier < 0 {
 				errs = append(errs, fmt.Sprintf("%s: retry multiplier must be >= 0", prefix))
 			}

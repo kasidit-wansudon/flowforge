@@ -52,6 +52,7 @@ func TestCheck(t *testing.T) {
 	}
 	for name, d := range map[string]*definition.WorkflowDefinition{
 		"bad schedule":    def("a", schedule("every day")),
+		"only a zone":     def("a", schedule("CRON_TZ=Asia/Bangkok")),
 		"no secret":       def("a", hook(map[string]any{"path": "x"})),
 		"empty path":      def("a", hook(map[string]any{"path": "/", "secret": "s"})),
 		"path used twice": def("a", hook(map[string]any{"path": "x", "secret": "s"}), hook(map[string]any{"path": "/x/", "secret": "s"})),

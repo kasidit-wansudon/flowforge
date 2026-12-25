@@ -443,6 +443,16 @@ func TestPrepareRejects(t *testing.T) {
 		"unknown branch":          `{id: a, type: condition, config: {expression: "true", on_true: nowhere}}`,
 		"dots in the ID":          `{id: a.b, type: delay, config: {duration: 1s}}`,
 		"unknown type":            `{id: a, type: parallel}`,
+		"unknown language":        `{id: a, type: script, config: {language: ruby, script: "true"}}`,
+		"unknown method":          `{id: a, type: http, config: {url: "http://x", method: FETCH}}`,
+		"unknown auth":            `{id: a, type: http, config: {url: "http://x", auth: {type: digest}}}`,
+		"negative pause":          `{id: a, type: delay, config: {duration: 1s}, retry: {max_retries: 1, initial_delay: -5s}}`,
+		"result of no task":       `{id: a, type: script, config: {env: {X: "${tasks.nope.stdout}"}, script: "true"}}`,
+		"result of itself":        `{id: a, type: script, condition: tasks.a.exit_code == 0, config: {script: "true"}}`,
+		"result of a later task":  `{id: a, type: script, config: {env: {X: "${tasks.b.stdout}"}, script: "true"}}` + "\n  - {id: b, type: delay, depends_on: [a], config: {duration: 1s}}",
+		"field of no task":        `{id: a, type: condition, config: {expression: tasks.nope.exit_code == 0}}`,
+		"schedule without times":  `{id: a, type: delay, config: {duration: 1s}}` + "\ntriggers: [{type: cron, config: {schedule: CRON_TZ=Asia/Bangkok}}]",
+		"webhook without secret":  `{id: a, type: delay, config: {duration: 1s}}` + "\ntriggers: [{type: webhook, config: {path: x}}]",
 		"open quote":              `{id: a, type: delay, config: {duration: 1s}, condition: "params.x == '"}`,
 		"and in a condition":      `{id: a, type: delay, config: {duration: 1s}, condition: params.x == 1 and params.y == 2}`,
 		"and in an expression":    `{id: a, type: condition, config: {expression: params.x == 1 and params.y == 2}}`,
@@ -455,5 +465,25 @@ func TestPrepareRejects(t *testing.T) {
 		if err := Prepare(def); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// What a parameter decides can be checked only when the task runs.
+func TestParametersInSettings(t *testing.T) {
+	const yaml = `
+name: settings
+tasks:
+  - {id: wait, type: delay, config: {duration: "${params.wait}"}}
+  - {id: say, type: script, depends_on: [wait], config: {language: "${params.language}", script: "echo hi"}}
+  - {id: use, type: script, depends_on: [say], condition: tasks.wait.waited !isEmpty, config: {env: {X: "${tasks.wait.waited}"}, script: "true"}}
+`
+	e := newEnv(t, Options{})
+	run, tasks := e.result(e.start(yaml, map[string]any{"wait": "10ms", "language": "sh"}))
+	if got := statuses(tasks, "wait", "say", "use"); got != "success success success" {
+		t.Errorf("%s: %s", got, run.Error)
+	}
+	_, tasks = e.result(e.start(yaml, map[string]any{"wait": "abc", "language": "sh"}))
+	if tasks["wait"].Status != store.StatusFailed || !strings.Contains(tasks["wait"].Error, `invalid duration "abc"`) {
+		t.Errorf("%+v", tasks["wait"])
 	}
 }

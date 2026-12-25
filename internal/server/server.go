@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kasidit-wansudon/flowforge/internal/engine/runner"
+	"github.com/kasidit-wansudon/flowforge/internal/exactjson"
 	"github.com/kasidit-wansudon/flowforge/internal/store"
 	"github.com/kasidit-wansudon/flowforge/internal/workflow/definition"
 	"github.com/kasidit-wansudon/flowforge/internal/workflow/trigger"
@@ -315,7 +316,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	params := map[string]any{}
 	if len(body) > 0 {
-		if err := json.Unmarshal(body, &params); err != nil {
+		if err := exactjson.Unmarshal(body, &params); err != nil {
 			fail(w, http.StatusBadRequest, "the body must be a JSON object")
 			return
 		}
@@ -392,7 +393,9 @@ func paging(r *http.Request) (page, size int) {
 
 // readJSON reads a JSON body; an empty one leaves v as it is.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(v)
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.UseNumber() // parameters must arrive as they were sent
+	err := dec.Decode(v)
 	if err != nil && !errors.Is(err, io.EOF) {
 		fail(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return false

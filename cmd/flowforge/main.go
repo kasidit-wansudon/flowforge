@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kasidit-wansudon/flowforge/internal/engine/runner"
+	"github.com/kasidit-wansudon/flowforge/internal/exactjson"
 	"github.com/kasidit-wansudon/flowforge/internal/server"
 	"github.com/kasidit-wansudon/flowforge/internal/store"
 	"github.com/kasidit-wansudon/flowforge/internal/workflow/definition"
@@ -120,7 +120,7 @@ func runFile(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(data, &params)
+		return exactjson.Unmarshal(data, &params)
 	})
 	if err := flags.Parse(args); err != nil {
 		return err

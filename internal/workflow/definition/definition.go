@@ -147,6 +147,7 @@ func Parse(data []byte, format string) (*WorkflowDefinition, error) {
 	case "json":
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
+		dec.UseNumber() // numbers in a config stay as they are written
 		if err := dec.Decode(def); err != nil {
 			return nil, fmt.Errorf("failed to parse JSON workflow definition: %w", err)
 		}

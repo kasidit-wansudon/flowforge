@@ -2,11 +2,11 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 
+	"github.com/kasidit-wansudon/flowforge/internal/exactjson"
 	"github.com/kasidit-wansudon/flowforge/internal/task/condition"
 	"github.com/kasidit-wansudon/flowforge/internal/task/delay"
 	httptask "github.com/kasidit-wansudon/flowforge/internal/task/http"
@@ -116,7 +116,7 @@ func runDelay(ctx context.Context, config map[string]any) (any, error) {
 func addJSON(output map[string]any, text string) {
 	var value any
 	text = strings.TrimSpace(text)
-	if text != "" && (text[0] == '{' || text[0] == '[') && json.Unmarshal([]byte(text), &value) == nil {
+	if text != "" && (text[0] == '{' || text[0] == '[') && exactjson.Unmarshal([]byte(text), &value) == nil {
 		output["json"] = value
 	}
 }

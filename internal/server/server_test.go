@@ -224,6 +224,41 @@ func TestWebhook(t *testing.T) {
 	}
 }
 
+// 19 digits do not fit into a float64.
+func TestLongNumbersArriveUnchanged(t *testing.T) {
+	const id = "1234567890123456789"
+	c := newClient(t, "")
+	if status := c.do("POST", "/api/v1/workflows", "application/json", `{"name": "Numbers", "tasks": [
+		{"id": "make", "type": "script", "config": {"env": {"ID": "${params.id}"}, "script": "echo \"{\\\"id\\\": $ID}\""}},
+		{"id": "use", "type": "script", "depends_on": ["make"], "config": {"env": {"ID": "${tasks.make.json.id}"}, "script": "echo got $ID"},
+		 "condition": "tasks.make.json.id == `+id+`"},
+		{"id": "send", "type": "http", "depends_on": ["make"], "config": {"url": "`+c.url+`/api/v1/health", "body": {"id": `+id+`}}}]}`, nil); status != 201 {
+		t.Fatalf("create: %d", status)
+	}
+	wf, err := c.db.Workflow("numbers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := json.Marshal(wf.Definition.Tasks[2].Config["body"]); string(body) != `{"id":`+id+`}` {
+		t.Errorf("stored body: %s", body)
+	}
+
+	var started struct {
+		RunID string `json:"run_id"`
+	}
+	c.do("POST", "/api/v1/workflows/numbers/trigger", "application/json", `{"params": {"id": `+id+`}}`, &started)
+	check := func() {
+		t.Helper()
+		run := c.waitRun(started.RunID)
+		if output := string(run.Tasks[1].Output); run.Status != store.StatusSuccess || !strings.Contains(output, `"got `+id+`"`) {
+			t.Errorf("%s: %s", run.Status, output)
+		}
+	}
+	check()
+	c.do("POST", "/api/v1/runs/"+started.RunID+"/retry", "", "", &started)
+	check()
+}
+
 func TestToken(t *testing.T) {
 	c := newClient(t, "right")
 	if got := c.do("GET", "/api/v1/runs", "", "", nil); got != 200 {

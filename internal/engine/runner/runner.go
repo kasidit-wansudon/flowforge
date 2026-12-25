@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kasidit-wansudon/flowforge/internal/engine/retry"
+	"github.com/kasidit-wansudon/flowforge/internal/exactjson"
 	"github.com/kasidit-wansudon/flowforge/internal/store"
 	"github.com/kasidit-wansudon/flowforge/internal/task/condition"
 	"github.com/kasidit-wansudon/flowforge/internal/workflow/definition"
@@ -417,7 +418,7 @@ func (e *execution) finish(ctx context.Context, res result) {
 		// Through JSON, so that later tasks see what the API shows.
 		if data, err := json.Marshal(res.output); err == nil {
 			var value any
-			_ = json.Unmarshal(data, &value)
+			_ = exactjson.Unmarshal(data, &value)
 			e.scope.tasks[t.ID] = value
 			t.Output = json.RawMessage(e.scope.mask(string(data)))
 		}

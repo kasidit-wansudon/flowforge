@@ -116,6 +116,7 @@ internal/engine/dag/            graph of the tasks
 internal/engine/retry/          pauses between attempts
 internal/engine/runner/         runs workflows, fills in values
 internal/task/                  http, script, condition, delay
+internal/exactjson/             reads JSON without rounding numbers
 internal/store/                 SQLite
 internal/server/                REST API
 frontend/                       React page

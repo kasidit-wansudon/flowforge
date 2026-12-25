@@ -12,6 +12,7 @@ import (
 
 	_ "modernc.org/sqlite" // database driver
 
+	"github.com/kasidit-wansudon/flowforge/internal/exactjson"
 	"github.com/kasidit-wansudon/flowforge/internal/workflow/definition"
 )
 
@@ -239,7 +240,7 @@ func (s *Store) Workflow(id string) (*Workflow, error) {
 	if err != nil {
 		return nil, err
 	}
-	return w, json.Unmarshal([]byte(data), &w.Definition)
+	return w, exactjson.Unmarshal([]byte(data), &w.Definition)
 }
 
 // Workflows returns one page of workflows without definitions, and the number of
@@ -280,7 +281,7 @@ func (s *Store) ActiveDefinitions() ([]*definition.WorkflowDefinition, error) {
 			return nil, err
 		}
 		def := &definition.WorkflowDefinition{}
-		if err := json.Unmarshal([]byte(data), def); err != nil {
+		if err := exactjson.Unmarshal([]byte(data), def); err != nil {
 			return nil, err
 		}
 		defs = append(defs, def)
@@ -379,7 +380,7 @@ func scanRun(row interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r, json.Unmarshal([]byte(params), &r.Params)
+	return r, exactjson.Unmarshal([]byte(params), &r.Params)
 }
 
 // Run returns a run with its tasks and definition.
@@ -389,7 +390,7 @@ func (s *Store) Run(id string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal([]byte(def), &r.Definition); err != nil {
+	if err := exactjson.Unmarshal([]byte(def), &r.Definition); err != nil {
 		return nil, err
 	}
 	return r, s.loadTasks(r, true)

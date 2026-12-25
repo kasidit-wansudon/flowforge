@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -184,6 +185,12 @@ func serve(args []string) error {
 		return err
 	}
 	defer db.Close()
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	// Only now: with a busy address the runs may belong to a server that is working.
 	if n, err := db.FailInterrupted(); err != nil {
 		return err
 	} else if n > 0 {
@@ -196,7 +203,7 @@ func serve(args []string) error {
 		return err
 	}
 	srv := &http.Server{
-		Addr: *addr, Handler: s.Handler(),
+		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
 
@@ -204,8 +211,8 @@ func serve(args []string) error {
 	defer stop()
 	failed := make(chan error, 1)
 	go func() {
-		slog.Info("listening", "address", "http://"+*addr, "version", version)
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		slog.Info("listening", "address", "http://"+listener.Addr().String(), "version", version)
+		if err := srv.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 			failed <- err
 		}
 	}()

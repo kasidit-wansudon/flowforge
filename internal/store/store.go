@@ -21,6 +21,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrExists is returned when a workflow with the ID exists already.
 	ErrExists = errors.New("a workflow with this ID exists already")
+	// ErrInUse is returned when another process has opened the database.
+	ErrInUse = errors.New("the database is used by another FlowForge server")
 )
 
 // Status of a run or a task.
@@ -138,36 +140,53 @@ CREATE INDEX IF NOT EXISTS logs_run ON logs(run_id, seq);
 
 // Store is the database. All methods are safe for concurrent use.
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	lock *os.File // nil in memory
 }
 
 // Memory is the path of a database that disappears with the process.
 const Memory = ":memory:"
 
 // Open opens the database file, creating it and its folder when missing.
-func Open(path string) (*Store, error) {
+func Open(path string) (_ *Store, err error) {
+	s := &Store{}
+	defer func() {
+		if err != nil {
+			_ = s.Close()
+		}
+	}()
 	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 	if path != Memory {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, err
 		}
+		if s.lock, err = lock(path + ".lock"); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		dsn += "&_pragma=journal_mode(WAL)"
 	}
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
+	if s.db, err = sql.Open("sqlite", dsn); err != nil {
 		return nil, err
 	}
 	// SQLite has one writer; an in-memory database exists once per connection.
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
-		_ = db.Close()
+	s.db.SetMaxOpenConns(1)
+	if _, err := s.db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("create tables: %w", err)
 	}
-	return &Store{db: db}, nil
+	return s, nil
 }
 
 // Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	var err error
+	if s.db != nil {
+		err = s.db.Close()
+	}
+	if s.lock != nil {
+		_ = s.lock.Close() // last, it lets another server in
+	}
+	return err
+}
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 

@@ -124,7 +124,7 @@ frontend/                       React page
 
 ## What it does not do
 
-- One process on one computer: no distributed workers, no high availability
+- One process on one computer: no distributed workers, no high availability. A second server with the same database refuses to start
 - Runs do not survive a restart. Stopping waits 20 seconds for them; what is still active then is marked as failed and can be retried
 - Scripts are not isolated from the server
 - Old versions of a workflow are not kept, only the version a run was started with

@@ -11,7 +11,7 @@ func TestExpressionsMeanWhatTheySay(t *testing.T) {
 	inputs := map[string]any{"params": map[string]any{
 		"text": "xxa>byy", "url": "https://a.b/?a>=1", "op": "a != b", "page": "<b>hi</b>", "word": "nan",
 		"version": "1.1", "id": "12345678901234567890", "number": json.Number("12345678901234567890"), "zero": json.Number("0"),
-		"city": "New York", "n": json.Number("5"),
+		"city": "New York", "n": json.Number("5"), "list": []any{map[string]any{"id": json.Number("7")}, "b"},
 	}}
 	for expr, want := range map[string]bool{
 		// operators inside quotes are text
@@ -43,6 +43,9 @@ func TestExpressionsMeanWhatTheySay(t *testing.T) {
 		`params.city contains "isEmpty"`:          false,
 		"params.n\n  > 4":                         true,
 		`params.missing == ""`:                    true,
+		`params.list.0.id == 7`:                   true,
+		`params.list.2 isEmpty`:                   true,
+		`params.list contains "b"`:                true,
 	} {
 		res, err := NewConditionHandler().EvaluateWithResult(context.Background(), ConditionConfig{Expression: expr}, inputs)
 		if err != nil {
@@ -78,7 +81,7 @@ func TestUnreadableExpressionsAreRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), reason) {
 			t.Errorf("%s: %v", expr, err)
 		}
-		if _, err := evaluateExpression(expr, nil); err == nil {
+		if _, err := evaluateExpression(expr, nil, nil); err == nil {
 			t.Errorf("%s was evaluated", expr)
 		}
 	}
@@ -88,6 +91,6 @@ func FuzzEvaluate(f *testing.F) {
 	f.Add(`params.x contains "<b>"`)
 	f.Add(`'`)
 	f.Fuzz(func(_ *testing.T, expr string) {
-		_, _ = evaluateExpression(expr, map[string]any{"params": map[string]any{"x": "y"}})
+		_, _ = evaluateExpression(expr, map[string]any{"params": map[string]any{"x": "y"}}, nil)
 	})
 }

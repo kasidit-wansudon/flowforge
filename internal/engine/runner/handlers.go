@@ -18,6 +18,7 @@ type call struct {
 	log    func(level, message string)
 	mask   func(text string) string
 	inputs map[string]any // for expressions
+	fill   func(text string) (any, error)
 }
 
 type callKey struct{}
@@ -92,7 +93,9 @@ func runCondition(ctx context.Context, config map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := condition.NewConditionHandler().EvaluateWithResult(ctx, cfg, callFrom(ctx).inputs)
+	c := callFrom(ctx)
+	cfg.Fill = c.fill
+	res, err := condition.NewConditionHandler().EvaluateWithResult(ctx, cfg, c.inputs)
 	if err != nil {
 		return nil, err
 	}

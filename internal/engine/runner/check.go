@@ -66,7 +66,7 @@ func Prepare(def *definition.WorkflowDefinition) error {
 func checkUsedTasks(t definition.TaskDefinition, graph *dag.DAG) error {
 	used := append(usedTasks(t.Config), fieldTasks(t.Condition)...)
 	if expression, ok := t.Config["expression"].(string); ok && t.Type == "condition" {
-		used = append(used, fieldTasks(reference.ReplaceAllString(expression, "x"))...)
+		used = append(used, fieldTasks(expression)...)
 	}
 	for _, id := range used {
 		if _, ok := graph.Nodes[id]; !ok {
@@ -104,7 +104,7 @@ func usedTasks(value any) (ids []string) {
 // fieldTasks returns the tasks whose results an expression reads.
 func fieldTasks(expression string) (ids []string) {
 	for _, field := range condition.Fields(expression) {
-		if path, ok := strings.CutPrefix(field, "tasks."); ok {
+		if path, ok := strings.CutPrefix(field, "tasks."); ok && !reference.MatchString(field) {
 			id, _, _ := strings.Cut(path, ".")
 			ids = append(ids, id)
 		}
@@ -191,8 +191,7 @@ func checkConfig(t definition.TaskDefinition, graph *dag.DAG) error {
 		if cfg.Expression == "" {
 			return fmt.Errorf("config.expression is required")
 		}
-		// References are replaced before the expression is read; any word stands for them.
-		if err := condition.Check(reference.ReplaceAllString(cfg.Expression, "x")); err != nil {
+		if err := condition.Check(cfg.Expression); err != nil {
 			return fmt.Errorf("config.expression: %w", err)
 		}
 		dependents, err := graph.GetDependents(t.ID)

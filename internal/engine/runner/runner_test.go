@@ -6,12 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kasidit-wansudon/flowforge/internal/store"
+	"github.com/kasidit-wansudon/flowforge/internal/task/script"
 	"github.com/kasidit-wansudon/flowforge/internal/workflow/definition"
 )
 
@@ -257,6 +259,62 @@ tasks:
 	}
 }
 
+// What a reference stands for must not be read as a part of the expression.
+func TestReferencesInExpressions(t *testing.T) {
+	e := newEnv(t, Options{Secrets: func(string) (string, bool) { return "a == b", true }})
+	params := map[string]any{
+		"empty": "", "title": "fix and run", "page": `<b>"hi"</b>`, "version": "1.1", "n": json.Number("5"),
+		"no": "false", "field": "params.title", "which": "first", "terms and": "x", "list": []any{},
+	}
+	for expression, want := range map[string]string{
+		`${params.empty} == ""`:                        "true",
+		`${tasks.first.stdout} != ""`:                  "false",
+		`${params.empty} isEmpty`:                      "true",
+		`${params.list} isEmpty`:                       "true",
+		`${params.title} == fix and run`:               "",
+		`${params.title} == "fix and run"`:             "true",
+		`"${params.title}!" == "fix and run!"`:         "true",
+		`${params.page} contains "<b>"`:                "true",
+		`"${params.page}" == ${params.page}`:           "true",
+		`${params.version} == "1.10"`:                  "false",
+		`${params.version} == 1.10`:                    "true",
+		`${params.n} > 4`:                              "true",
+		`${params.no}`:                                 "false",
+		`${params.field} == "params.title"`:            "true",
+		`${params.terms and} == x`:                     "true",
+		`${secrets.S} == "a == b"`:                     "true",
+		`tasks.${params.which}.exit_code == 0`:         "true",
+		`"${params.which}-${params.n}" == "first-5"`:   "true",
+		`${tasks.first.json} contains "x"`:             "failed",
+		`${params.page} == "x" and ${params.n} == "x"`: "",
+	} {
+		def := &definition.WorkflowDefinition{Name: "x", Tasks: []definition.TaskDefinition{
+			{ID: "first", Type: "script", Config: map[string]any{"script": "true"}},
+			{ID: "check", Type: "condition", DependsOn: []string{"first"}, Config: map[string]any{"expression": expression}},
+		}}
+		if err := Prepare(def); err != nil {
+			if want != "" {
+				t.Errorf("%s: %v", expression, err)
+			}
+			continue
+		}
+		run, err := e.r.Start(def, "test", params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, tasks := e.result(run.ID)
+		got := "failed"
+		if tasks["check"].Status == store.StatusSuccess {
+			var output struct{ Result bool }
+			_ = json.Unmarshal(tasks["check"].Output, &output)
+			got = strconv.FormatBool(output.Result)
+		}
+		if got != want {
+			t.Errorf("%s: %s, want %q\n%s", expression, got, want, e.logs(run.ID))
+		}
+	}
+}
+
 func TestRetry(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -424,6 +482,11 @@ tasks:
 	}
 	if output := string(tasks["number"].Output); !strings.Contains(output, `"json":{"chat":{"***":["***"],"id":"***"},"n":12,"ok":true}`) {
 		t.Errorf("output: %s", output)
+	}
+
+	cut := &scope{used: map[string]bool{"shop-hunter7": true, "shop-hun-other": true}}
+	if got := cut.mask("a shop-hunt" + script.Truncated); got != "a ***"+script.Truncated {
+		t.Errorf("output that ends inside of a secret: %q", got)
 	}
 
 	many := &scope{used: map[string]bool{"shop": true, "shop-hunter7": true}}

@@ -16,6 +16,10 @@ type ConditionConfig struct {
 	Expression string `json:"expression" yaml:"expression"`
 	OnTrue     string `json:"on_true" yaml:"on_true"`
 	OnFalse    string `json:"on_false" yaml:"on_false"`
+
+	// Fill returns the value of a text with references like ${params.x}. It is called
+	// after the expression was split, so that nothing in a value is read as part of it.
+	Fill func(text string) (interface{}, error) `json:"-" yaml:"-"`
 }
 
 // ConditionResult represents the outcome of a condition evaluation.
@@ -40,7 +44,7 @@ func (h *ConditionHandler) Evaluate(_ context.Context, config ConditionConfig, i
 		return "", fmt.Errorf("expression is required")
 	}
 
-	result, err := evaluateExpression(config.Expression, inputs)
+	result, err := evaluateExpression(config.Expression, inputs, config.Fill)
 	if err != nil {
 		return "", fmt.Errorf("failed to evaluate expression %q: %w", config.Expression, err)
 	}
@@ -57,7 +61,7 @@ func (h *ConditionHandler) EvaluateWithResult(_ context.Context, config Conditio
 		return nil, fmt.Errorf("expression is required")
 	}
 
-	result, err := evaluateExpression(config.Expression, inputs)
+	result, err := evaluateExpression(config.Expression, inputs, config.Fill)
 	if err != nil {
 		return nil, fmt.Errorf("failed to evaluate expression %q: %w", config.Expression, err)
 	}
@@ -75,12 +79,15 @@ func (h *ConditionHandler) EvaluateWithResult(_ context.Context, config Conditio
 }
 
 // evaluateExpression evaluates a simple expression against the provided inputs.
-func evaluateExpression(expr string, inputs map[string]interface{}) (bool, error) {
+func evaluateExpression(expr string, inputs map[string]interface{}, fill func(string) (interface{}, error)) (bool, error) {
 	e, err := parse(expr)
 	if err != nil {
 		return false, err
 	}
-	left := e.left.resolve(inputs)
+	left, err := e.left.resolve(inputs, fill)
+	if err != nil {
+		return false, err
+	}
 	switch e.op {
 	case "":
 		return isTruthy(left), nil
@@ -89,7 +96,10 @@ func evaluateExpression(expr string, inputs map[string]interface{}) (bool, error
 	case "!isEmpty":
 		return !evalIsEmpty(e.left, left), nil
 	}
-	right := e.right.resolve(inputs)
+	right, err := e.right.resolve(inputs, fill)
+	if err != nil {
+		return false, err
+	}
 
 	switch e.op {
 	case "contains":
@@ -110,8 +120,26 @@ func evaluateExpression(expr string, inputs map[string]interface{}) (bool, error
 	}
 }
 
-// resolve returns the value of an operand: a literal, or a field of the inputs.
-func (o operand) resolve(inputs map[string]interface{}) interface{} {
+// resolve returns the value of an operand: a literal, a field of the inputs, or what
+// its references stand for.
+func (o operand) resolve(inputs map[string]interface{}, fill func(string) (interface{}, error)) (interface{}, error) {
+	if fill != nil && strings.Contains(o.text, "${") {
+		value, err := fill(o.text)
+		if err != nil {
+			return nil, err
+		}
+		if o.quoted {
+			return toString(value), nil
+		}
+		if root, _, _ := strings.Cut(o.text, "."); inputs[root] != nil {
+			return lookupNested(toString(value), inputs), nil // tasks.${params.which}.exit_code
+		}
+		return value, nil
+	}
+	return o.literal(inputs), nil
+}
+
+func (o operand) literal(inputs map[string]interface{}) interface{} {
 	if o.quoted {
 		return o.text
 	}
@@ -147,6 +175,12 @@ func lookupNested(path string, inputs map[string]interface{}) interface{} {
 				return nil // params.approved without that param is empty, not true.
 			}
 			current = val
+		case []interface{}:
+			n, err := strconv.Atoi(part)
+			if err != nil || n < 0 || n >= len(v) {
+				return nil
+			}
+			current = v[n]
 		default:
 			return nil
 		}
@@ -171,6 +205,9 @@ func toString(v interface{}) string {
 		return strconv.FormatInt(val, 10)
 	case float64:
 		return strconv.FormatFloat(val, 'f', -1, 64)
+	case map[string]interface{}, []interface{}:
+		data, _ := json.Marshal(val)
+		return string(data)
 	default:
 		return fmt.Sprintf("%v", val)
 	}

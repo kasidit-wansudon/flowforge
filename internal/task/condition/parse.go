@@ -104,14 +104,19 @@ func readOperand(text string) (o operand, rest string, err error) {
 	}
 
 	end := 0
+	var words strings.Builder // without what is inside of references
 	for end < len(text) && operatorAt(text, end) == "" {
+		if n := strings.IndexByte(text[end:], '}'); n > 0 && strings.HasPrefix(text[end:], "${") {
+			end += n
+		}
+		words.WriteByte(text[end])
 		end++
 	}
 	o.text = strings.TrimSpace(text[:end])
 	if o.text == "" {
 		return o, "", fmt.Errorf("a value is missing before %s", text)
 	}
-	for _, word := range strings.Fields(o.text) {
+	for _, word := range strings.Fields(words.String()) {
 		switch strings.ToLower(word) {
 		case "and", "or", "&&", "||":
 			return o, "", fmt.Errorf("there is no %q, use two tasks; put a text into quotes", word)

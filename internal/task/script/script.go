@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// Truncated ends an output that was longer than the limit.
+const Truncated = "\n... (output truncated)"
+
 // Result represents the outcome of a script task execution.
 type Result struct {
 	Stdout   string        `json:"stdout"`
@@ -264,7 +267,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 func (b *limitedBuffer) String() string {
 	if b.truncated {
-		return b.buf.String() + "\n... (output truncated)"
+		return b.buf.String() + Truncated
 	}
 	return b.buf.String()
 }

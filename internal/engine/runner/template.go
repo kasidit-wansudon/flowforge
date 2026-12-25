@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kasidit-wansudon/flowforge/internal/task/script"
 )
 
 // reference matches ${params.x}, ${tasks.id.field}, ${run.id} and ${secrets.NAME}.
@@ -71,6 +73,15 @@ func (s *scope) expandString(text string) (string, error) {
 		return asText(value)
 	})
 	return result, firstErr
+}
+
+// fill is expandString for a part of an expression: a text that is nothing but one
+// reference becomes the value itself.
+func (s *scope) fill(text string) (any, error) {
+	if m := reference.FindStringSubmatch(text); m != nil && m[0] == text {
+		return s.lookup(m[1], m[2])
+	}
+	return s.expandString(text)
 }
 
 func (s *scope) lookup(root, path string) (any, error) {
@@ -155,6 +166,25 @@ func (s *scope) mask(text string) string {
 	})
 	for _, secret := range list {
 		text = strings.ReplaceAll(text, secret, "***")
+	}
+	if kept, ok := strings.CutSuffix(text, script.Truncated); ok {
+		text = maskCut(kept, list) + script.Truncated
+	}
+	return text
+}
+
+// maskCut hides the beginning of a secret at the end of a text that was cut off there.
+func maskCut(text string, secrets []string) string {
+	longest := 0
+	for _, secret := range secrets {
+		for n := min(len(secret), len(text)); n > max(longest, 3); n-- {
+			if strings.HasSuffix(text, secret[:n]) {
+				longest = n
+			}
+		}
+	}
+	if longest > 0 {
+		return text[:len(text)-longest] + "***"
 	}
 	return text
 }

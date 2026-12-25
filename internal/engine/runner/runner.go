@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"sync"
@@ -320,13 +321,13 @@ func (e *execution) start(ctx context.Context, t definition.TaskDefinition, resu
 	}
 
 	// Copies: the maps of the scope change while the task runs.
-	secrets := &scope{used: make(map[string]bool, len(e.scope.used))}
-	for s := range e.scope.used {
-		secrets.used[s] = true
-	}
 	inputs := e.inputs()
+	seen := &scope{params: e.scope.params, run: e.scope.run, tasks: inputs["tasks"].(map[string]any), secrets: e.scope.secrets, used: maps.Clone(e.scope.used)}
 
 	taskConfig, _ := config.(map[string]any)
+	if expression, ok := t.Config["expression"]; ok && t.Type == "condition" {
+		taskConfig["expression"] = expression // filled in after it was split
+	}
 	timeout := t.Timeout.Duration
 	if timeout == 0 && t.Type != "delay" {
 		timeout = defaultTaskTimeout
@@ -336,8 +337,8 @@ func (e *execution) start(ctx context.Context, t definition.TaskDefinition, resu
 		res := result{task: t}
 		defer func() { results <- res }()
 
-		log := func(level, message string) { e.write(level, t.ID, secrets.mask(message)) }
-		ctx := context.WithValue(ctx, callKey{}, &call{log: log, mask: secrets.mask, inputs: inputs})
+		log := func(level, message string) { e.write(level, t.ID, seen.mask(message)) }
+		ctx := context.WithValue(ctx, callKey{}, &call{log: log, mask: seen.mask, inputs: inputs, fill: seen.fill})
 		policy := retryPolicy(t.Retry)
 		needsSlot := t.Type != "delay" // waiting needs none, also between two attempts
 		for {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -137,6 +138,15 @@ func (h *ScriptTaskHandler) Execute(ctx context.Context, config ScriptTaskConfig
 	start := time.Now()
 	err := cmd.Run()
 	duration := time.Since(start)
+	if err != nil && cmd.Process != nil {
+		killGroup(cmd) // what a failed script has left behind
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The script itself is done and fine, but something it started in the
+		// background still held its output.
+		err = nil
+		fmt.Fprintln(stderr, "a process that the script left in the background was stopped")
+	}
 
 	result := &Result{
 		Stdout:   stdout.String(),

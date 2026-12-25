@@ -66,6 +66,8 @@ Result: `status_code`, `headers`, `body`, and `json` if the answer is JSON.
 
 Result: `stdout`, `stderr`, `exit_code`, and `json` if stdout is JSON. An exit code other than 0 is a failure.
 
+A script is done when its own text has ended. What it left in the background has 2 seconds to end and is stopped then. Only after a success a process without connection to the output of the script goes on (`server >/dev/null 2>&1 &`).
+
 A script sees its own variables and `PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, not the rest of the environment of the server. That is no sandbox: a script can do everything the user of the server can do.
 
 ### condition

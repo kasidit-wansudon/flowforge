@@ -3,6 +3,7 @@ package script
 import (
 	"context"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -302,6 +303,38 @@ func TestTimeoutEndsChildProcesses(t *testing.T) {
 	time.Sleep(1200 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("a child process went on after the timeout")
+	}
+}
+
+// A script has ended when its interpreter has, whatever it leaves in the background.
+func TestBackgroundProcesses(t *testing.T) {
+	for script, code := range map[string]int{
+		`sleep 30 & echo $!`:         0,
+		`sleep 30 & echo $!; exit 3`: 3,
+	} {
+		result, err := NewScriptTaskHandler().Execute(context.Background(), ScriptTaskConfig{Language: "bash", Script: script})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.ExitCode != code || result.Success != (code == 0) || strings.Contains(result.Error, "WaitDelay") {
+			t.Errorf("%s: %+v", script, result)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if exec.Command("kill", "-0", strings.TrimSpace(result.Stdout)).Run() == nil {
+			t.Errorf("%s: the process is still running", script)
+		}
+	}
+}
+
+func TestDetachedProcessGoesOn(t *testing.T) {
+	result, err := NewScriptTaskHandler().Execute(context.Background(), ScriptTaskConfig{
+		Language: "bash", Script: `sleep 30 >/dev/null 2>&1 & echo $!`,
+	})
+	if err != nil || !result.Success || result.Duration > time.Second {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if err := exec.Command("kill", strings.TrimSpace(result.Stdout)).Run(); err != nil {
+		t.Error("the process was stopped")
 	}
 }
 

@@ -279,6 +279,34 @@ tasks:
 	}
 }
 
+func TestPauseBetweenAttemptsBlocksNothing(t *testing.T) {
+	e := newEnv(t, Options{MaxTasks: 1})
+	id := e.start(`
+name: failing
+tasks:
+  - {id: a, type: script, config: {script: exit 1}, retry: {max_retries: 1, initial_delay: 30s}}
+`, nil)
+	for !strings.Contains(e.logs(id), "next attempt") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	other := e.start("name: other\ntasks:\n  - {id: a, type: script, config: {script: 'true'}}\n", nil)
+	for range 200 {
+		if run, err := e.db.Run(other); err != nil || run.Status != store.StatusRunning {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if run, err := e.db.Run(other); err != nil || run.Status != store.StatusSuccess {
+		t.Errorf("the other run: %+v %v", run, err)
+	}
+	if err := e.r.Cancel(id); err != nil {
+		t.Error(err)
+	}
+	if _, tasks := e.result(id); tasks["a"].Status != store.StatusCancelled || tasks["a"].Attempt != 1 {
+		t.Errorf("cancelled in the pause: %+v", tasks["a"])
+	}
+}
+
 func TestTimeouts(t *testing.T) {
 	e := newEnv(t, Options{})
 	run, tasks := e.result(e.start(`

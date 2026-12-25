@@ -336,23 +336,25 @@ func (e *execution) start(ctx context.Context, t definition.TaskDefinition, resu
 		res := result{task: t}
 		defer func() { results <- res }()
 
-		if t.Type != "delay" { // waiting needs no slot
-			select {
-			case e.slots <- struct{}{}:
-				defer func() { <-e.slots }()
-			case <-ctx.Done():
-				res.err = context.Cause(ctx)
-				return
-			}
-		}
-
 		log := func(level, message string) { e.write(level, t.ID, secrets.mask(message)) }
 		ctx := context.WithValue(ctx, callKey{}, &call{log: log, mask: secrets.mask, inputs: inputs})
 		policy := retryPolicy(t.Retry)
+		needsSlot := t.Type != "delay" // waiting needs none, also between two attempts
 		for {
+			if needsSlot {
+				select {
+				case e.slots <- struct{}{}:
+				case <-ctx.Done():
+					res.err = context.Cause(ctx)
+					return
+				}
+			}
 			log("info", fmt.Sprintf("started, attempt %d", res.tries+1))
 			res.output, res.err = attempt(ctx, handlers[t.Type], taskConfig, timeout)
 			res.tries++
+			if needsSlot {
+				<-e.slots
+			}
 			if res.err == nil || ctx.Err() != nil {
 				return
 			}

@@ -210,7 +210,7 @@ func TestChangesAtTheSameTime(t *testing.T) {
 	}
 	seen := map[int]bool{}
 	for _, v := range versions {
-		seen[v.Definition.Version] = true
+		seen[v.Version] = true
 	}
 	wf, err := c.db.Workflow(list.Data[0].ID)
 	if err != nil || len(seen) != n || wf.Version != n+1 {

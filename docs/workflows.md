@@ -103,7 +103,7 @@ These can be used in every text inside `config`, and in `on_failure.webhook`:
 | `${run.id}`              | also `workflow_id`, `trigger`, `started_at`                   |
 | `${secrets.API_KEY}`     | environment variable `FLOWFORGE_SECRET_API_KEY` of the server |
 
-A reference to something that does not exist fails the task. Secrets are replaced by `***` in logs and stored results, also when a script prints a single line of a secret with several lines (if it has 8 characters or more). A secret that a script changes, for example by encoding it, is not recognised.
+A reference to something that does not exist fails the task. A reference to the result of a task that is not before this one is refused when the workflow is checked. Secrets are replaced by `***` in logs and stored results, also when a script prints a single line of a secret with several lines (if it has 8 characters or more). A secret that a script changes, for example by encoding it, is not recognised.
 
 References are refused inside `script`, because a value could contain commands. Put the value into `env` and read the variable, in quotes:
 
